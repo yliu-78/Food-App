@@ -41,14 +41,14 @@ The profile and the behaviour data behind it are the core asset. The long-term g
 | Frontend hosting | Firebase App Hosting (fallback: Cloud Run) |
 | Auth | Firebase Auth, **Google sign-in only** for the MVP. The backend verifies Firebase ID tokens. |
 | Database | Firestore (Native mode). See §5 for why. |
-| Backend / agents | Python, FastAPI + Google **ADK** (Agent Development Kit), one service on **Cloud Run** |
+| Backend / agents | Python, FastAPI + Google **ADK** 2.x (Agent Development Kit), one service on **Cloud Run**. **One agent with skills** (ADK `SkillToolset`), not a multi-agent system (see §6). |
 | LLM | Gemini via Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI=True`) |
 | Web research | Gemini **Grounding with Google Search** |
 | API types | TS types generated from FastAPI's OpenAPI schema with `openapi-typescript`. Pydantic is the source of truth. |
 | Secrets | Secret Manager |
-| Observability | Structured JSON logs in Cloud Logging, plus a GCP billing budget alert. Cloud Trace / OTel is deferred. |
+| Observability | **Google Cloud only:** structured JSON logs in Cloud Logging, agent traces in **Cloud Trace** via ADK's built-in OpenTelemetry export (from Step 2), plus a GCP billing budget alert. No Langfuse or other third-party tracing. `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false` on Cloud Run: prompts contain allergy/diet data, so full content lives only in Firestore (where "Delete profile" can remove it). |
 | Package mgmt | `uv` (Python, pin 3.12 or 3.13 to match the Cloud Run image; the local machine has 3.15), `pnpm` (frontend) |
-| Region | `europe-west2` (London) for Cloud Run and Firestore. **VERIFY** which region or `global` endpoint supports the chosen Gemini model, and set the Vertex location separately if needed. |
+| Region | `europe-west2` (London) for Cloud Run and Firestore. **VERIFY** which region or `global` endpoint supports the chosen Gemini model, and set the Vertex location separately if needed. *Verified 2026-11-25: `gemini-3.5-flash` is served in `europe-west2`.* |
 
 Why Cloud Run rather than Agent Runtime (formerly Vertex AI Agent Engine): the agents and the app's REST API can live in one service, which keeps deployment and debugging simple. We can revisit this later if we need managed sessions or memory.
 
@@ -79,10 +79,14 @@ food-app/
 │   │   ├── events.py         # event logger (append-only)
 │   │   ├── features.py       # rebuild user_features from events
 │   │   ├── recommend/        # CandidateSource / Ranker protocols + heuristic implementations
+│   │   ├── profile_context.py # build_profile_context(): the only way agents see the profile
 │   │   ├── agents/
-│   │   │   └── recipe/       # ADK agents for recipe generation
+│   │   │   ├── food_agent/   # the one ADK agent (adk web needs a folder with agent.py → root_agent)
+│   │   │   │   ├── agent.py, instructions.py
+│   │   │   │   └── skills/   # one SKILL.md folder per skill: recipe-tweaks, (later) restaurant-recs
+│   │   │   └── run.py        # run_agent(): Runner + plain-Python post-processing (allergen check, sources, metadata)
 │   │   └── safety/
-│   │       └── allergens.py  # deterministic allergen check
+│   │       └── allergens.py  # deterministic allergen + diet check
 │   ├── evals/                # prompt sets + scripts
 │   └── tests/
 ├── frontend/
@@ -225,13 +229,14 @@ class Recipe(BaseModel):
 ```
 
 ### Agent design
-**VERIFY:** in ADK, the built-in `google_search` tool has historically had restrictions on being combined with other tools, and an agent with `output_schema` set can't use tools. Check the current ADK docs. If those restrictions still apply, use this two-stage pipeline:
+**Decided 2026-11-27: a single agent with skills, not a multi-agent system.** (This replaces the earlier research→writer `SequentialAgent` design.) Checked against the ADK docs on 2026-11-27: Python ADK now allows `output_schema` together with tools (Gemini on Vertex supports this natively), and `GoogleSearchTool(bypass_multi_tools_limit=True)` (ADK ≥ 1.16) lets Search share an agent with other tools.
 
-1. `research_agent` (LlmAgent with the `google_search` tool) gathers ideas, techniques and typical ingredient ratios for the request and profile. It writes notes to session state (`output_key="research_notes"`).
-2. `writer_agent` (LlmAgent with `output_schema=Recipe`, no tools) writes the original recipe from `research_notes` and the profile context.
-3. Wrap both in a `SequentialAgent`.
-4. **After generation, in plain Python:** run `safety/allergens.py`, which checks the ingredients (and the model's `allergens_present`) against the user's hard constraints using the vocabulary synonym map. If anything fails, regenerate once with an explicit correction. If it fails again, return an error to the user. Never show a recipe that fails the check.
-5. Extract source URLs from the grounding metadata into `sources`. Also check Google's display requirements for Search grounding (search suggestions or attribution) and comply in the UI. **VERIFY.**
+1. `food_agent` is one ADK `Agent` with `tools=[GoogleSearchTool(bypass_multi_tools_limit=True), SkillToolset(...)]` and `output_schema` set to a wrapper around the chat reply union (`RecipeContent | TextContent`). It decides whether to answer in text or produce a recipe.
+2. Core recipe-writing rules go in the main instruction, because they're used on almost every message and loading a skill costs an extra model round trip. Skills (`SKILL.md` folders) are for less frequent jobs: tweaks, and restaurants later. Measure the latency cost in the Step 1 evals.
+3. **VERIFY first (Step 1):** Search grounding combined with structured output is a *preview* feature on Gemini 3, and forum reports say `grounding_metadata` can come back empty. Test `gemini-3.5-flash` in `europe-west2`. If the sources are missing, keep the single agent but call search through `AgentTool(search_agent, propagate_grounding_metadata=True)`.
+4. Safety is never a skill. A skill is a prompt the LLM may or may not load, so the checks below run in code in `agents/run.py`.
+5. **After generation, in plain Python:** run `safety/allergens.py`, which checks the ingredients (and the model's `allergens_present`) against the user's hard constraints using the vocabulary synonym map. If anything fails, regenerate once with an explicit correction. If it fails again, return an error to the user. Never show a recipe that fails the check.
+6. Extract source URLs from the grounding metadata into `sources`. Also check Google's display requirements for Search grounding (search suggestions or attribution) and comply in the UI. **VERIFY.**
 
 ### ADK sessions
 Use `InMemorySessionService` for the length of a single request. Firestore is the only source of truth. "Regenerate with a tweak" loads the previous recipe from Firestore and passes it in as context, so no persistent ADK sessions are needed. **VERIFY** the current session service options.
@@ -307,6 +312,8 @@ A script runs them all and checks: schema validity, allergen check passes, time 
 
 Principles: **reduce the biggest risk first** (the recipe agent's quality and latency), **deploy early and keep deploying** (so GCP issues show up one at a time), then build in **thin vertical slices** (UI + endpoint + data for one feature, then deploy).
 
+*Changed 2026-11-29:* Steps 1 and 2 run as one sequence. First a minimal agent (grounding test, bare `food_agent`, `run.py`), then the Step 2 skeleton is deployed, then the rest of Step 1 (vocab, allergen safety, profile context, evals) is done before pilot users arrive. The detailed order is in `docs/progress.md`.
+
 Timeline assumes about 12 hours a week and is fluid.
 
 ### Step 0: Screen sketches and API contract (~2–3h), to 1 Dec. Models + stub routers drafted 21 Nov; awaiting review
@@ -319,14 +326,14 @@ Gets the benefit of designing frontend-first without building the frontend first
 ### Step 1: Recipe agent spike (backend, local only), to 1 Dec
 1. `infra/setup.sh`: project config, enable APIs (Vertex AI, Cloud Run, Cloud Build, Artifact Registry, Firestore, Secret Manager, Firebase), service account and IAM.
 2. `app/vocab/` and `safety/allergens.py` **with tests written first**.
-3. Research→writer pipeline running in `adk web`, plus a pytest.
+3. Grounding + structured-output test (§6 step 3), then the single `food_agent` running in `adk web`, plus a pytest.
 4. Eval set and runner, passing.
 5. **Write down the measured latency and cost per recipe.** These decide the progress UX in Slice 1.
 - Done when: "quick vegetarian dinner for 2 under 30 minutes" with a peanut-allergy profile returns a valid `Recipe`, and the evals pass.
 
 ### Step 2: Walking skeleton, deployed, to 1 Dec
 Deliberately tiny, but every connection in the stack runs in production.
-- Backend: FastAPI with the auth dependency, `POST /chats` and `POST /chats/{id}/messages` (non-streaming JSON is fine here; SSE comes in Slice 1), on Cloud Run.
+- Backend: FastAPI with the auth dependency, `POST /chats` and `POST /chats/{id}/messages` (non-streaming JSON is fine here; SSE comes in Slice 1), on Cloud Run, with ADK's OpenTelemetry export to Cloud Trace switched on (message content off). Afterwards, check whether a Cloud Run agent appears in the Agent Platform observability dashboards. Don't move to Agent Runtime just to get them.
 - Frontend: Next.js on Firebase App Hosting with Google sign-in, a text box, and the raw JSON response on screen.
 - Done when: signing in on a phone and submitting a prompt returns a recipe from production. **From here on, every slice ends with a deploy.**
 
@@ -345,7 +352,7 @@ Fix pilot feedback, improve latency, review costs. Code freeze.
 **If time slips:** keep the pilot launch at around 15 Dec and cut onboarding polish first (use the single-page form fallback), then profile edit. Never cut the allergen checker, the evals or event logging. If the pilot can't happen before the break, move it to January rather than shipping something rushed.
 
 ## 12. Out of scope for MVP
-Restaurant recommendations (deferred, see §7), the trained recommender model (designed for, not built), email-link sign-in, offline support / service worker caching, Cloud Trace, native app store builds, meal planning, shopping lists, social and sharing, image generation, nutrition calculation, payments, admin dashboards.
+Restaurant recommendations (deferred, see §7), the trained recommender model (designed for, not built), email-link sign-in, offline support / service worker caching, third-party LLM tracing (Langfuse etc.), the BigQuery agent-analytics plugin, native app store builds, meal planning, shopping lists, social and sharing, image generation, nutrition calculation, payments, admin dashboards.
 
 ## 13. Working agreements for Claude Code
 - Before writing code that touches ADK, Gemini grounding, Firebase App Hosting or Cloud Run deploy commands, **check the current official docs**. Model names, SDK syntax and product names (for example "Agent Engine" becoming "Agent Runtime") have changed recently. Use the latest stable Gemini Flash-tier model for generation unless quality requires Pro, and keep the model name in config.

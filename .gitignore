@@ -1,6 +1,40 @@
-.venv
+# Files git should never track: generated, machine-specific or secret.
+
+# --- Python (backend) ---
+__pycache__/
+*.py[cod]
 .venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+# Keep uv.lock: it pins exact dependency versions so every machine (and Cloud Run) installs the same thing.
 
+# --- Node / Next.js (frontend, later) ---
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
 
+# --- Secrets and local config ---
+.env
+.env.*
+!.env.example
+*-service-account*.json
+.claude/settings.local.json
 
+# --- Firebase / GCP local tooling ---
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
 
+# --- Editors and OS ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
