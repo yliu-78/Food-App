@@ -3,7 +3,7 @@ the OpenAPI schema (the input to the frontend's generated TypeScript types) buil
 
 from fastapi.testclient import TestClient
 
-from app.main import app
+from backend.app.main import app
 
 # Every endpoint in the contract: (method, path). 17 in total.
 CONTRACT = [

@@ -18,7 +18,7 @@ from google.adk.skills import load_skill_from_dir
 from google.adk.tools.google_search_tool import GoogleSearchTool
 from google.adk.tools.skill_toolset import SkillToolset
 
-from app.models.chat import MessageContent          # RecipeContent | TextContent
+from backend.app.models.chat import MessageContent          # RecipeContent | TextContent
 from .prompts import RECIPE_RULES
 
 SKILLS_DIR = Path(__file__).parent / "skills"

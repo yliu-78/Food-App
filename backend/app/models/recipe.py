@@ -13,8 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.common import SourceLink
-from app.vocab.ids import AllergenId, CuisineId, DietId, IngredientId, SpiceLevel
+from backend.app.models.common import SourceLink
+from backend.app.vocab.ids import AllergenId, CuisineId, DietId, IngredientId, SpiceLevel
 
 
 class Ingredient(BaseModel):

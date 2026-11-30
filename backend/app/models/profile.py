@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.vocab.ids import AllergenId, CuisineId, DietId, EquipmentId, IngredientId, SpiceLevel
+from backend.app.vocab.ids import AllergenId, CuisineId, DietId, EquipmentId, IngredientId, SpiceLevel
 
 
 class HardConstraints(BaseModel):

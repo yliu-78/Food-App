@@ -5,9 +5,9 @@ See chats.py for the annotated walkthrough of how a router file is put together.
 
 from fastapi import APIRouter, HTTPException
 
-from app.auth import CurrentUser
-from app.errors import NOT_IMPLEMENTED, errors
-from app.models import MeResponse
+from backend.app.auth import CurrentUser
+from backend.app.errors import NOT_IMPLEMENTED, errors
+from backend.app.models import MeResponse
 
 # No prefix: the full path is written on the route. `tags` groups it on /docs.
 router = APIRouter(tags=["me"])

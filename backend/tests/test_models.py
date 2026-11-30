@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from app.models import (
+from backend.app.models import (
     AllergenCheck,
     ChatMessage,
     HardConstraints,

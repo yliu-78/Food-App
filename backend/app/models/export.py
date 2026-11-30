@@ -5,10 +5,10 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from app.models.chat import ChatDetail
-from app.models.event import Event
-from app.models.profile import UserProfile
-from app.models.recipe import StoredRecipe
+from backend.app.models.chat import ChatDetail
+from backend.app.models.event import Event
+from backend.app.models.profile import UserProfile
+from backend.app.models.recipe import StoredRecipe
 
 
 class DataExport(BaseModel):

@@ -10,16 +10,17 @@ The running record of work on this project, so any new Claude Code session (or I
 - **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; the agent architecture and observability are decided (2026-11-27); building has not started.
 - **Done:** Step 0 (mockups, models, stub routers, API contract, tests) committed in `89d7434`; `.gitignore`; `uv` working; `infra/setup.sh` run.
 - **Repo cleanup to do:** `__pycache__/*.pyc` were committed before the `.gitignore` existed (`git rm -r --cached` them); delete the stray `backend/__init__.py`; `scratch.py` (root) is a throwaway probe.
-- **Not started:** `config.py`, vocab lists, `safety/`, the agent, evals, frontend code. `app/agents/default_agent.py` exists but is empty (move it to `food_agent/agent.py`).
+- **In progress:** `food_agent` (A3): agent, prompts, tool pool, `recipe-creation` skill, unit tests in `backend/tests/unit/`.
+- **Not started:** `config.py`, vocab lists, `safety/`, evals, frontend code.
 
 ## Next steps
 
 ### ▶ NEXT TASK: Steps 1 + 2 combined (decided 2026-11-29): minimal agent → deploy skeleton → make the agent good
 **A. Minimal agent, local**
 1. ~~`uv add google-adk pydantic-settings firebase-admin`~~ done 2026-11-29 (ADK 2.15.1, google-genai 2.34.0). Still to do: `app/config.py` (replaces the `load_dotenv` in `scratch.py`).
-2. **Grounding test, folded into A3/A4 (the user's choice, 2026-11-29):** `run.py` logs whether `grounding_metadata` has chunks on the first real runs. Originally: one `google-genai` call, `gemini-3.5-flash` in `europe-west2`, Google Search tool + `Recipe` as response schema. Check (a) the JSON validates and (b) `grounding_metadata` has chunks. The result decides direct search vs `AgentTool` search (HANDOFF §6 step 3).
-3. Bare `agents/food_agent/` (instruction + search + `Recipe` output, no vocab/safety yet), tried in `adk web` (check the `app.*` import path and which `.env` it loads).
-4. `agents/run.py`: `generate(prompt, profile) -> Recipe`, the only place routers touch ADK.
+2. **Grounding test, folded into A3/A4 (the user's choice, 2026-11-29):** check `AgentTrace.search_queries` / the events' `grounding_metadata` on the first real runs. Originally: one `google-genai` call, `gemini-3.5-flash` in `europe-west2`, Google Search tool + `Recipe` as response schema. Check (a) the JSON validates and (b) `grounding_metadata` has chunks. The result decides direct search vs `AgentTool` search (HANDOFF §6 step 3).
+3. Bare `agents/food_agent/`: **works end to end (2026-11-30)** via `scratch/try_main.py`. Done: `prompts.py`, `tools.py` (empty `TOOL_POOL`), `recipe-creation/SKILL.md` draft, skill/tool-pool test, agent-side `RecipeReply | TextContent` reply union. **Still to do:** (a) `sources`: the LLM fills it with made-up URLs (got `https://www.google.com`): drop it from the LLM's schema or describe it as "leave empty", and fill it in `Main` from grounding chunks; (b) move per-field formatting rules into `Field(description=...)` on `Recipe` (first run used US terms like "skillet" and "aluminum foil", and long sentences as `suggested_tweaks` chips); (c) try it in `adk web`.
+4. ~~Runner~~ `Main` in `app/main.py` done 2026-11-30: `run_agent(uid, text, profile) -> (AgentReply, AgentTrace)`; one instance on `app.state.main`. Still to do: save traces to Firestore once `db.py` exists (`record_trace` only logs the summary for now).
 
 **B. Wire the backend (Step 2)**
 5. Firebase console: add Firebase to the GCP project, enable the Google sign-in provider, register a web app. Then real `auth.py` (`firebase_admin.auth.verify_id_token`).
@@ -78,9 +79,48 @@ The user is a backend AI engineer learning fullstack (see HANDOFF "About me"). A
 | 2026-11-29 | `config.py` (pydantic-settings) kept, written in A1 | Typed env vars (`"false"` is truthy as a string), fails at startup on missing values; needed once FastAPI/`MOCK_LLM`/Cloud Run arrive |
 | 2026-11-29 | Profile store (`db.py`, `PUT /profile`) + `profile_context.py` built with the agent, not in Slice 2 | The user's choice: core functionality |
 | 2026-11-29 | The profile reaches the agent via an instruction function + session state, never as a skill | Skills load only if the model picks them; allergy data must be in every call |
+| 2026-11-30 | **Thin core + every capability as a skill** (incl. `recipe-creation`); tool pool in `tools.py` unlocked by skills; post-checks keyed on reply kind. Replaces "core recipe rules in the main instruction" (HANDOFF §6 step 2) | The user's choice: add features as folders (restaurants etc. later). Cost: ~1 extra model call per message for `load_skill`; measure in evals, fall back to moving the main skill into the core |
+| 2026-11-30 | Sub-agents (`AgentTool`) for domains further from food, separate agents behind their own endpoints for features with their own UI entry, and a router once there are several agents: **all deferred past the MVP** (HANDOFF §6 step 7) | Only one agent in the MVP; rule recorded now so extensions follow it |
+| 2026-11-30 | Routing evals (~5 prompts per skill, including near-misses) are part of the eval set | Skill selection fails silently and degrades as skills are added |
+| 2026-11-30 | Unit tests live in `backend/tests/unit/`, mirroring `app/`; pytest runs with `--import-mode=importlib` | The user's choice: a base for unit testing; room for `tests/integration/` later |
 | 2026-11-27 | **Observability is Google-only:** Cloud Logging + Cloud Trace (ADK OTel, from Step 2). No Langfuse/third-party tracing | The user's choice: built on GCP, no new vendor or data processor. Message content kept out of spans (allergy data, deletability) |
 
 ## Log
+
+### 2026-11-30 (night): first end-to-end runs
+- `scratch/try_main.py "<message>"` runs one message through `Main.run_agent` from the terminal (`asyncio.run`) and prints the reply + trace summary. In the interactive window, use `await Main().run_agent(...)` instead.
+- Fixed "No API key was provided": nothing in `app/` loaded `backend/.env`, so google-genai defaulted to the public Gemini API. `main.py` now calls `load_dotenv(<backend>/.env)` (anchored to the file; it doesn't override existing variables, so it does nothing on Cloud Run). Added `python-dotenv` as a direct dependency (it was only there via `pydantic-settings`).
+- Fixed "'await' outside function": a top-level `await` test cell at the bottom of `main.py` broke every import of it. Moved to `scratch/try_main.py`. **Rule: no test cells in `app/` modules.**
+- **Surprise:** Gemini's schema format rejects Pydantic's discriminated union (`oneOf` + `discriminator`). The agent's reply union is a **plain** union (`RecipeReply | TextContent`, which becomes `anyOf`); Pydantic still parses by the `kind` Literal. The API's `MessageContent` keeps its discriminator (it never goes to Gemini).
+- **First measurements** (`gemini-3.5-flash`, `europe-west2`): text reply ("hello") 4.4 s, 2.7k in / 78 out / 350 thinking tokens, no skill loaded (correct). Recipe ("quick dinner for 2 under 30 minutes", vegetarian + peanut profile) **31.8 s**, 11.1k in / 1.1k out / 3.2k thinking tokens; loaded `recipe-creation`, 3 search queries captured. Valid `Recipe` (vegetarian, gluten/milk declared).
+- **Surprise:** with `bypass_multi_tools_limit=True`, Search shows up as a `google_search_agent` function call: ADK wraps it in a sub-agent. `grounding_metadata.web_search_queries` still came through to the trace. Still to check: grounding *chunks* (URLs) for `sources`.
+
+### 2026-11-30 (late night): `Main` runner + agent traces
+- The user chose to put the runner in a `Main` class in `app/main.py` (replaces `agents/run.py`; HANDOFF §4, §6 updated). Created once in FastAPI's `lifespan`, stored on `app.state.main`; routers use `request.app.state.main` (importing `main.py` from a router would be circular).
+- `Main.run_agent()`: per-request `InMemorySessionService` session → `run_async` → in `finally` (so failures are captured too) `get_session` → `build_trace` → `record_trace` → `delete_session`.
+- New `app/models/trace.py` `AgentTrace`: summary fields (skills loaded, tool calls, search queries, input/output/**thinking** tokens, latency, error) + full detail (`final_state`, events as JSON strings: Firestore rejects nested arrays, and `Event.model_validate_json` loads them back). `summary()` is the log-safe part (no user content). Planned home: `users/{uid}/runs/{request_id}`.
+- Not chosen: ADK 2.15's `google.adk.integrations.firestore.FirestoreSessionService`. It writes a second copy of the conversation outside `users/{uid}` (`adk-session/...`), runs a transaction per event, and exists for resuming sessions, which we don't do.
+- Sync vs async: `Runner.run()` exists but is a wrapper that starts a thread with its own event loop; ADK marks it "local testing only". In FastAPI, use `run_async` (a blocking call inside an `async def` route stalls every other request).
+- Tests: `tests/unit/test_main.py` (`build_trace` from hand-built ADK Events, no model calls). 19/19 pass. Note: `app/agents/tools/tool_pool.py` (empty) appeared alongside `food_agent/tools.py`; the agent uses the latter.
+
+### 2026-11-30 (late): skill tool pool wired + first unit tests
+- `app/agents/food_agent/tools.py`: `TOOL_POOL` (empty for now), passed to `SkillToolset(additional_tools=...)` in `agent.py`, with `SkillDiscoveryMode.EAGER`. A pool tool is only visible after a skill naming it in `adk_additional_tools` is loaded; Search stays always-on.
+- `agent.skill_dirs()`: skill folders = folders containing a `SKILL.md`. The old `is_dir()` check would also pick up `skills/__pycache__` and crash `load_skill_from_dir`.
+- New **`backend/tests/unit/`** tree for unit tests (mirrors `app/`; integration tests go in `tests/integration/` later). First file: `tests/unit/agents/test_skills.py`. It checks that skills are found and load (ADK validates the frontmatter and that `name` matches the folder), that pool names are unique, and that every `adk_additional_tools` name exists in the pool. A wrong name was confirmed to fail it. Toolsets (MCP) in the pool fail the test explicitly until it's extended.
+- pytest `--import-mode=importlib` (in `pyproject.toml`), so test files in different folders can share a name without `__init__.py` files. 16/16 tests pass.
+- Checked in ADK 2.15 source: `output_schema` accepts a model, a list of models or primitives, a dict, or a `Schema` (hence the `AgentReply` wrapper around the union); a string `instruction` gets `{key}` / `{key?}` state templating, a callable doesn't. `SkillToolset.load_skill(ctx, name)` exists and activates a skill's tools from code, but not its instructions (untested).
+
+### 2026-11-30 (night): agent architecture for extensibility
+- Discussed how to structure the agent so features can be added quickly. Decided: thin core instruction, every capability a skill (incl. `recipe-creation`), tool pool unlocked by skills, post-checks keyed on reply kind, routing evals. Sub-agents / separate agents / a router are the recorded extension path, deferred past the MVP.
+- HANDOFF updated: §3 stack table, §4 layout (`prompts.py`, `tools.py`, `skills/`), §6 steps 2 and 7, §7 (where restaurants would live), §10 (routing evals), §13 (working agreement).
+- Teaching: skills vs instruction vs code vs tools ("who decides it happens"); skills per user intent, not per workflow step; skill vs `AgentTool` sub-agent vs separate agent routed by code; weaknesses of the single-agent design.
+
+### 2026-11-30 (evening): playground runs in the VS Code interactive window
+- `run_playground.py` is split into `# %%` cells and works both as a script and in the interactive window. Three notebook problems fixed: `asyncio.run()` fails inside Jupyter's already-running loop (new `run()` helper uses a worker thread there; top-level `await main(...)` also works), `__file__` doesn't exist in cells (repo root found by walking up from the current folder), and `sys.argv[1]` is the kernel's `-f` flag. Each run reloads `agent.py`, so edits to it or to `SKILL.md` apply without restarting the kernel. The script's `backend.scratch...` import is kept and works because the repo root is added to `sys.path`.
+- **Surprise:** stdio MCP fails in Jupyter with the bare error `fileno`, because ipykernel's `sys.stderr` has no OS file handle and the child process's stderr needs one. `agent.py` now passes `errlog=` (the kernel's real stderr) to `McpToolset`. The server's `[pantry]` log lines then appear in VS Code's Jupyter output panel, not the cell.
+- ipykernel 7 on Windows uses a `ProactorEventLoop`, so starting subprocesses from a cell works (older ipykernel used a Selector loop, which can't).
+- Added `ipykernel` to the **dev** group (it was installed but not in `uv.lock`, so `uv sync` would have removed it).
+- Verified in a real kernel started from the repo root and from `backend/scratch/`, plus as a plain script. Hit Vertex `429 RESOURCE_EXHAUSTED` after ~8 runs in a row: that's the rate limit, not a bug.
 
 ### 2026-11-30 (later): playground moved to `backend/scratch/`, paths fixed
 - The playground now lives in `backend/scratch/`. Fixed what the move broke: `agent.py` loaded `backend/backend/.env` (silently, since `load_dotenv` ignores missing files), the package `__init__.py` didn't import `agent` (so `adk web` couldn't find `root_agent`), and `run_playground.py` imported `backend.scratch...` (fails because `python path/script.py` puts the script's folder on `sys.path`, not the current folder). It now adds `adk_agents/` to `sys.path` and imports `playground_agent`, the same way `adk web` does.

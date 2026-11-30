@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.recipe import StoredRecipe
+from backend.app.models.recipe import StoredRecipe
 
 
 class Chat(BaseModel):

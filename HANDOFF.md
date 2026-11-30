@@ -41,7 +41,7 @@ The profile and the behaviour data behind it are the core asset. The long-term g
 | Frontend hosting | Firebase App Hosting (fallback: Cloud Run) |
 | Auth | Firebase Auth, **Google sign-in only** for the MVP. The backend verifies Firebase ID tokens. |
 | Database | Firestore (Native mode). See §5 for why. |
-| Backend / agents | Python, FastAPI + Google **ADK** 2.x (Agent Development Kit), one service on **Cloud Run**. **One agent with skills** (ADK `SkillToolset`), not a multi-agent system (see §6). |
+| Backend / agents | Python, FastAPI + Google **ADK** 2.x (Agent Development Kit), one service on **Cloud Run**. **One agent with skills** (ADK `SkillToolset`): a thin core where each capability is a skill, so features are added as folders. Sub-agents and a router are a planned extension, not in the MVP (see §6). |
 | LLM | Gemini via Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI=True`) |
 | Web research | Gemini **Grounding with Google Search** |
 | API types | TS types generated from FastAPI's OpenAPI schema with `openapi-typescript`. Pydantic is the source of truth. |
@@ -68,7 +68,7 @@ food-app/
 │   ├── pyproject.toml
 │   ├── Dockerfile
 │   ├── app/
-│   │   ├── main.py           # FastAPI app, routers, CORS, auth dependency
+│   │   ├── main.py           # FastAPI app, routers, CORS, auth dependency + `Main` (owns the ADK Runner: run_agent(), AgentTrace, pre/post-processing: profile, allergen check, sources, metadata); routers reach it via `request.app.state.main`
 │   │   ├── auth.py           # Firebase ID token verification (`CurrentUser` dependency)
 │   │   ├── errors.py         # ErrorResponse docs helper (+ exception handlers in Step 2)
 │   │   ├── config.py         # pydantic-settings (model name, MOCK_LLM, limits)
@@ -81,10 +81,11 @@ food-app/
 │   │   ├── recommend/        # CandidateSource / Ranker protocols + heuristic implementations
 │   │   ├── profile_context.py # build_profile_context(): the only way agents see the profile
 │   │   ├── agents/
-│   │   │   ├── food_agent/   # the one ADK agent (adk web needs a folder with agent.py → root_agent)
-│   │   │   │   ├── agent.py, instructions.py
-│   │   │   │   └── skills/   # one SKILL.md folder per skill: recipe-tweaks, (later) restaurant-recs
-│   │   │   └── run.py        # run_agent(): Runner + plain-Python post-processing (allergen check, sources, metadata)
+│   │   │   └── food_agent/   # the one ADK agent (adk web needs a folder with agent.py → root_agent)
+│   │   │       ├── agent.py  # assembles core + tools + skills; rarely changes
+│   │   │       ├── prompts.py # thin core instruction (identity, universal rules); no feature content
+│   │   │       ├── tools.py  # tool pool: every tool a skill may unlock by name
+│   │   │       └── skills/   # one folder per capability: recipe-creation, recipe-tweaks, (later) restaurant-recs
 │   │   └── safety/
 │   │       └── allergens.py  # deterministic allergen + diet check
 │   ├── evals/                # prompt sets + scripts
@@ -232,11 +233,27 @@ class Recipe(BaseModel):
 **Decided 2026-11-27: a single agent with skills, not a multi-agent system.** (This replaces the earlier research→writer `SequentialAgent` design.) Checked against the ADK docs on 2026-11-27: Python ADK now allows `output_schema` together with tools (Gemini on Vertex supports this natively), and `GoogleSearchTool(bypass_multi_tools_limit=True)` (ADK ≥ 1.16) lets Search share an agent with other tools.
 
 1. `food_agent` is one ADK `Agent` with `tools=[GoogleSearchTool(bypass_multi_tools_limit=True), SkillToolset(...)]` and `output_schema` set to a wrapper around the chat reply union (`RecipeContent | TextContent`). It decides whether to answer in text or produce a recipe.
-2. Core recipe-writing rules go in the main instruction, because they're used on almost every message and loading a skill costs an extra model round trip. Skills (`SKILL.md` folders) are for less frequent jobs: tweaks, and restaurants later. Measure the latency cost in the Step 1 evals.
+2. *Changed 2026-11-30:* **a thin core, with every capability as a skill**, so new functionality is added as a folder rather than by editing the agent. (This replaces "core recipe-writing rules go in the main instruction".)
+   - **Core instruction** (`prompts.py`): only what's true for every feature: who the agent is, that the profile is always given and hard constraints are never broken, when to ask a question instead of acting, and "pick the skill that fits; if none does, answer briefly in text". No recipe content. The profile is added by the instruction function on every call (never a skill).
+   - **Skills** (`skills/<name>/SKILL.md`): one per **user intent**, not per workflow step. "Research" and "read preferences" are steps *inside* `recipe-creation`, not skills. Each has a description saying when to use it *and when not to*, the procedure in the body, rarely needed detail in `references/` (read on demand), and the tools it unlocks in `adk_additional_tools`. MVP skills: `recipe-creation`, `recipe-tweaks`.
+   - **Tool pool** (`tools.py`): passed to `SkillToolset(additional_tools=...)`. Skills unlock tools by name, so a tool is only visible once its skill is loaded. Google Search stays always-on because most skills use it.
+   - **Discovery:** `SkillDiscoveryMode.EAGER`, so the skill catalog is in the prompt and there's no `list_skills` round trip.
+   - **Adding a feature:** (1) a skill folder; (2) its tools in `tools.py`, if new; (3) a new reply type in the `models/chat.py` union plus a frontend card, if it returns a new kind of output; (4) a post-check in `Main` (`main.py`), if it needs code-level validation; (5) routing evals (§10). Only (1) and (5) are always needed.
+   - **Rules that keep it safe to extend:** post-checks are keyed on the **reply kind**, not the skill (the allergen check runs on every `RecipeContent`, whichever skill made it); a test checks that every `adk_additional_tools` name exists in the tool pool, because a wrong name is skipped **silently**; anything that must always happen lives in code, never in a skill.
+   - **Known costs:** (a) latency: ADK sessions last one request, so nearly every message pays one extra model call for `load_skill`. Measure it in the Step 1 evals; if it's too slow, move the most-used skill's procedure into the core instruction (a text move, not a redesign). Installed ADK 2.15 has no supported way to pre-load a skill. (b) Routing gets less reliable as skills are added, because descriptions start to compete, and failures are silent (a worse answer, not an error). Routing evals are the guard. (c) One model, one config and one output schema for every skill; the reply union grows with each feature. (d) Every skill sees the full profile and every unlocked tool. (c) and (d) are the signals that a feature should be a sub-agent instead (step 7).
 3. **VERIFY first (Step 1):** Search grounding combined with structured output is a *preview* feature on Gemini 3, and forum reports say `grounding_metadata` can come back empty. Test `gemini-3.5-flash` in `europe-west2`. If the sources are missing, keep the single agent but call search through `AgentTool(search_agent, propagate_grounding_metadata=True)`.
-4. Safety is never a skill. A skill is a prompt the LLM may or may not load, so the checks below run in code in `agents/run.py`.
+4. Safety is never a skill. A skill is a prompt the LLM may or may not load, so the checks below run in code in `Main` (`app/main.py`).
 5. **After generation, in plain Python:** run `safety/allergens.py`, which checks the ingredients (and the model's `allergens_present`) against the user's hard constraints using the vocabulary synonym map. If anything fails, regenerate once with an explicit correction. If it fails again, return an error to the user. Never show a recipe that fails the check.
 6. Extract source URLs from the grounding metadata into `sources`. Also check Google's display requirements for Search grounding (search suggestions or attribution) and comply in the UI. **VERIFY.**
+7. **Extension path (not in the MVP): sub-agents and a router.** When a domain is further removed from food, choose by this rule:
+
+   | The new feature is… | Build it as | Who decides it's used | Who replies |
+   |---|---|---|---|
+   | a food intent with the same model, output and profile needs | a **skill** in `food_agent` | the model, from the description | `food_agent` |
+   | a different domain whose result *feeds into* a food answer | a **sub-agent via `AgentTool`** (its own model, tools, schema and a smaller context, e.g. only the profile fields it needs) | the model calls it like a tool | `food_agent`, using the result |
+   | a different domain with its own entry point in the UI | a **separate agent behind its own endpoint** | **code** (the user chose it in the UI) | that agent |
+
+   Once there are several top-level agents, add a **router** in front of them: plain code when the UI already says what the user wants, an LLM router only for free-text requests whose intent really is ambiguous. Deferred for the MVP, since there is only one agent. Avoid ADK `sub_agents=` with transfer (the child takes over the conversation): it fits badly with the fixed reply schema, per-request sessions and one SSE stream. Costs to plan for with sub-agents: latency adds up (parent + child calls), the parent can still pick wrongly (the routing problem moves up a level), the child only knows what it's passed (**VERIFY** what `AgentTool` forwards: state, history), and streaming progress, grounding sources (`propagate_grounding_metadata=True`) and output mapping into the reply union need plumbing.
 
 ### ADK sessions
 Use `InMemorySessionService` for the length of a single request. Firestore is the only source of truth. "Regenerate with a tweak" loads the previous recipe from Firestore and passes it in as context, so no persistent ADK sessions are needed. **VERIFY** the current session service options.
@@ -273,6 +290,7 @@ Not part of the MVP. Already prepared for: `item_type: "restaurant"` in events, 
 - One Gemini call using **Google Maps grounding** with `lat_lng` set, with the profile in the prompt. **VERIFY** regional availability and response shape (`groundingChunks` maps entries carry `uri`, `placeId` and `title`).
 - Fallback: Places API (New) Text Search, then have Gemini rank and explain the results.
 - Add `home_location` (coarse, with permission) to the profile as an optional field.
+- Where it lives (decide when picked up, using the rule in §6 step 7): asked for in chat → a `restaurant-recs` skill in `food_agent` that unlocks a Maps tool, plus a `"restaurants"` reply kind; its own screen/endpoint → a separate agent routed by code. **VERIFY** whether Maps grounding can be combined with Search grounding (and unlocked via a skill) in one agent.
 
 ## 8. Frontend requirements
 
@@ -308,11 +326,13 @@ Not part of the MVP. Already prepared for: `item_type: "restaurant"` in events, 
 
 A script runs them all and checks: schema validity, allergen check passes, time within the limit, and that cuisine and ingredient IDs map to the vocabulary. It prints a pass/fail table along with **latency and token cost per prompt**. Run it before every deploy.
 
+**Routing evals** (from the skills design, §6 step 2): about 5 prompts per skill, each with the skill that should load (or "none"), including near-misses (e.g. "make it spicier" must load `recipe-tweaks`, not `recipe-creation`). The check reads which skills were activated from session state. Every new skill adds its prompts here, because adding a skill can break routing for the existing ones.
+
 ## 11. Build order and milestones
 
 Principles: **reduce the biggest risk first** (the recipe agent's quality and latency), **deploy early and keep deploying** (so GCP issues show up one at a time), then build in **thin vertical slices** (UI + endpoint + data for one feature, then deploy).
 
-*Changed 2026-11-29:* Steps 1 and 2 run as one sequence. First a minimal agent (grounding test, bare `food_agent`, `run.py`), then the Step 2 skeleton is deployed, then the rest of Step 1 (vocab, allergen safety, profile context, evals) is done before pilot users arrive. The detailed order is in `docs/progress.md`.
+*Changed 2026-11-29:* Steps 1 and 2 run as one sequence. First a minimal agent (grounding test, bare `food_agent`, `Main` in `main.py`), then the Step 2 skeleton is deployed, then the rest of Step 1 (vocab, allergen safety, profile context, evals) is done before pilot users arrive. The detailed order is in `docs/progress.md`.
 
 Timeline assumes about 12 hours a week and is fluid.
 
@@ -360,6 +380,7 @@ Restaurant recommendations (deferred, see §7), the trained recommender model (d
 - Pydantic models are the source of truth. TS types are generated from the OpenAPI schema.
 - Write tests for the allergen checker first, because it's the safety-critical piece.
 - Agents read the profile only through `build_profile_context()`.
+- New agent functionality is a skill folder first (§6 step 2). Safety and anything mandatory stay in code. A sub-agent only when §6 step 7 says so.
 - Events are append-only. Derived features must always be rebuildable from events.
 - Ask me before adding any new paid GCP service (including BigQuery) or third-party dependency outside this stack.
 

@@ -1,43 +1,73 @@
 from pathlib import Path
+from typing import Literal
+
 from pydantic import BaseModel
 from google.adk.agents import LlmAgent
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.skills import load_skill_from_dir
 from google.adk.tools.google_search_tool import GoogleSearchTool
-from google.adk.tools.skill_toolset import SkillToolset
+from google.adk.tools.skill_toolset import SkillDiscoveryMode, SkillToolset
 
-from app.models.chat import MessageContent          # RecipeContent | TextContent
-from .prompts import RECIPE_RULES
+from backend.app.models.chat import TextContent
+from backend.app.models.recipe import Recipe
+from backend.app.agents.food_agent.prompts import SYSTEM_PROMPT
+from backend.app.agents.food_agent.tools import TOOL_POOL
 
-SKILLS_DIR = Path(__file__).parent / "skills"
+try:
+    SKILLS_DIR = Path(__file__).parent / "skills"
+except:
+    SKILLS_DIR = Path("backend/app/agents/food_agent/skills")
+
+class RecipeReply(BaseModel):
+    """The agent's recipe reply: only what the LLM decides (a `Recipe`). The API's
+    RecipeContent holds a StoredRecipe (id, allergen check, timestamps), which the
+    system adds after the allergen check, so it can't be the LLM's output."""
+    kind: Literal["recipe"] = "recipe"
+    recipe: Recipe
 
 
 class AgentReply(BaseModel):
-    """output_schema has to be one model, so the text-or-recipe union is wrapped."""
-    content: MessageContent
+    """output_schema has to be one model, so the text-or-recipe union is wrapped.
+
+    A PLAIN union on purpose, not Field(discriminator="kind"): Pydantic turns a
+    discriminated union into JSON Schema `oneOf` + `discriminator`, which Gemini's
+    schema format rejects; a plain union becomes `anyOf`, which it accepts. Pydantic
+    still picks the right class when parsing, because each `kind` is a different Literal.
+    """
+    content: RecipeReply | TextContent
 
 
 def instruction(ctx: ReadonlyContext) -> str:
     # ADK calls this before EVERY model call. The profile is always included;
     # the model never chooses whether to see it.
     profile = ctx.state.get("user_profile", "No profile given.")
-    return f"{RECIPE_RULES}\n\nUSER PROFILE:\n{profile}"
+    return f"{SYSTEM_PROMPT}\n\nUSER PROFILE:\n{profile}"
+
+
+def skill_dirs() -> list[Path]:
+    """Every folder under skills/ that holds a SKILL.md. Checking for the file (not
+    just "is a folder") skips __pycache__, which Python creates here because
+    skills/ has an __init__.py. The tests load skills through this same function."""
+    return sorted(p for p in SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file())
 
 
 def build_food_agent() -> LlmAgent:
-    skills = [load_skill_from_dir(p) for p in SKILLS_DIR.iterdir() if p.is_dir()]
+    skills = [load_skill_from_dir(p) for p in skill_dirs()]
     return LlmAgent(
         name="food_agent",
         model="gemini-3.5-flash",               # from config.py later
         instruction=instruction,
         tools=[
             GoogleSearchTool(bypass_multi_tools_limit=True),   # lets search sit alongside other tools
-            SkillToolset(skills=skills),
+            SkillToolset(
+                skills=skills,
+                additional_tools=TOOL_POOL,             # unlocked per skill via adk_additional_tools
+                discovery_mode=SkillDiscoveryMode.EAGER,  # skill catalog in the prompt, no list_skills call
+            ),
         ],
         output_schema=AgentReply,
         output_key="reply",                     # also stores the result in session.state["reply"]
     )
-
 
 root_agent = build_food_agent()                 # the name adk web looks for
 

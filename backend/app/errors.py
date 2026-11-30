@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.models import ErrorResponse
+from backend.app.models import ErrorResponse
 
 _DESCRIPTIONS = {
     401: "`unauthenticated`: missing or invalid Firebase ID token",

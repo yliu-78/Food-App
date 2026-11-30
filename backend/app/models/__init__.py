@@ -4,7 +4,7 @@ FastAPI turns these into the OpenAPI schema, which generates the frontend's
 TypeScript types. Change a shape here, never in the frontend.
 """
 
-from app.models.chat import (
+from backend.app.models.chat import (
     Chat,
     ChatDetail,
     ChatMessage,
@@ -18,10 +18,10 @@ from app.models.chat import (
     StreamEvent,
     TextContent,
 )
-from app.models.common import ErrorResponse, ItemType, Page, SourceLink
-from app.models.event import Event, FeedbackRequest
-from app.models.export import DataExport
-from app.models.profile import (
+from backend.app.models.common import ErrorResponse, ItemType, Page, SourceLink
+from backend.app.models.event import Event, FeedbackRequest
+from backend.app.models.export import DataExport
+from backend.app.models.profile import (
     HardConstraints,
     MeResponse,
     Practical,
@@ -32,7 +32,7 @@ from app.models.profile import (
     Vocab,
     VocabEntry,
 )
-from app.models.recipe import (
+from backend.app.models.recipe import (
     AllergenCheck,
     GenerationMetadata,
     Ingredient,

@@ -81,7 +81,24 @@ def build_mcp_toolset() -> McpToolset | None:
             ),
             timeout=30,  # seconds to wait for the child process to start
         )
-    return McpToolset(connection_params=params)
+    return McpToolset(connection_params=params, errlog=child_stderr())
+
+
+def child_stderr():
+    """Where the stdio MCP server's stderr (its [pantry] log lines) goes.
+
+    The child process writes to an OS-level file handle, so the stream needs a
+    real one (.fileno()). Jupyter / the VS Code interactive window replaces
+    sys.stderr with an object that has none, and the connection fails with the
+    cryptic error "fileno". There, fall back to the kernel process's original
+    stderr (sys.__stderr__): the server's log lines then go to the kernel's log
+    (VS Code: Output panel > Jupyter) instead of the cell.
+    """
+    try:
+        sys.stderr.fileno()
+        return sys.stderr
+    except (AttributeError, OSError, ValueError):  # io.UnsupportedOperation is both
+        return sys.__stderr__
 
 
 def build_agent() -> LlmAgent:

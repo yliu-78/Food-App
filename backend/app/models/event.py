@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from app.models.common import ItemType
+from backend.app.models.common import ItemType
 
 EventType = Literal[
     "impression",  # shown to the user: without these, "didn't like it" looks the same as "never saw it"
