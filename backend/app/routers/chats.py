@@ -28,14 +28,14 @@ from fastapi.sse import EventSourceResponse
 from backend.app.auth import CurrentUser
 from backend.app.errors import NOT_IMPLEMENTED, errors, not_implemented
 from backend.app.models import Chat, ChatDetail, Page, SendMessageRequest, StreamEvent
+from backend.app.deps import ExistingChat, MainDep, RepoDep
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
-
 @router.post("", responses=errors(401))
-def create_chat(uid: CurrentUser) -> Chat:
+async def create_chat(uid: CurrentUser, repo: RepoDep) -> Chat:
     """Sidebar → "New session" (or the first Send on Home). Creates an empty chat; the first message sets its title."""
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    return await repo.create_chat(uid)
 
 
 @router.get("", responses=errors(401))
@@ -45,29 +45,22 @@ def list_chats(uid: CurrentUser, cursor: str | None = None) -> Page[Chat]:
 
 
 @router.get("/{chat_id}", responses=errors(401, 404))
-def get_chat(chat_id: str, uid: CurrentUser) -> ChatDetail:
+async def get_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> ChatDetail:
     """Clicking a session in the sidebar: the chat header plus all its messages, oldest first."""
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    return ChatDetail(chat=chat, messages=await repo.list_messages(uid, chat.id))
 
 
 @router.post(
     "/{chat_id}/messages",
     response_class=EventSourceResponse,
-    dependencies=[Depends(not_implemented)],  # stub: remove when implemented
     responses=errors(401, 404, 429),
 )
 async def send_message(
-    chat_id: str, body: SendMessageRequest, uid: CurrentUser
+    chat: ExistingChat, body: SendMessageRequest, uid: CurrentUser, main: MainDep
 ) -> AsyncIterable[StreamEvent]:
-    """Session → Send button, or a tweak chip. Streams Server-Sent Events: the saved user message, status stages, the assistant's message, then `done`."""
-    # Once this generator starts, the 200 status line has already gone to the
-    # client, so an HTTPException raised in here can't change it. Checks that must
-    # return a real 404 or 429 (the chat exists and belongs to uid; the rate limit)
-    # go in dependencies, which run before the stream opens, like `not_implemented`
-    # above. Failures during generation (a Gemini error, or the allergen check
-    # failing twice) are sent as an ErrorEvent.
-    return
-    yield  # never reached; its presence makes this a generator, which streaming needs
+    """..."""
+    async for event in main.handle_message(uid, chat, body):
+        yield event
 
 
 @router.post("/{chat_id}/clear", responses=errors(401, 404))

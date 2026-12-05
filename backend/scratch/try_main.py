@@ -28,12 +28,13 @@ PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."
 async def main(text: str) -> None:
     runner = Main()
     try:
-        reply, trace = await runner.run_agent(uid="dev-user", text=text, profile=PROFILE)
-        print("REPLY:", reply.model_dump_json(indent=2) if reply else None)
-        print("TRACE:", json.dumps(trace.summary(), indent=2))
+        result = await runner.run_agent(uid="dev-user", text=text, profile=PROFILE)
+        print("REPLY:", result["reply"].model_dump_json(indent=2) if result["reply"] else None)
+        print("SESSION:", json.dumps(result["session"].state, indent=2))
+        print("TRACE:", json.dumps(result["trace"].summary(), indent=2))
     finally:
         await runner.close()
-        return reply, trace
+        return result   
 
 testout = await main("hello, what can you do?")
 

@@ -7,10 +7,10 @@ The running record of work on this project, so any new Claude Code session (or I
 ---
 
 ## Current status
-- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; the agent architecture and observability are decided (2026-11-27); building has not started.
+- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); now wiring the API (part B).
 - **Done:** Step 0 (mockups, models, stub routers, API contract, tests) committed in `89d7434`; `.gitignore`; `uv` working; `infra/setup.sh` run.
 - **Repo cleanup to do:** `__pycache__/*.pyc` were committed before the `.gitignore` existed (`git rm -r --cached` them); delete the stray `backend/__init__.py`; `scratch.py` (root) is a throwaway probe.
-- **In progress:** `food_agent` (A3): agent, prompts, tool pool, `recipe-creation` skill, unit tests in `backend/tests/unit/`.
+- **In progress:** Step 2 wiring ([guide](guides/step2-api-wiring.md)), written by the user. As of 2026-12-04: parts B–C done (`app/firebase/db.py` `ChatRepo`, Firestore client in `lifespan`, `app/deps.py`, real `POST /chats` + `GET /chats/{id}`); D2/D3 (`Main.handle_message`, streaming `send_message`) written, not yet run. **Open issues:** `run_agent` still returns a dict but `handle_message` unpacks a tuple (A1); `Main(repo)` is required, which breaks 3 tests in `test_main.py` and `try_main.py` (make it `repo: ChatRepo | None = None`); bare `except:` + `"backend\.env"` around `load_dotenv`; empty stray `backend/app.py`.
 - **Not started:** `config.py`, vocab lists, `safety/`, evals, frontend code.
 
 ## Next steps
@@ -22,7 +22,7 @@ The running record of work on this project, so any new Claude Code session (or I
 3. Bare `agents/food_agent/`: **works end to end (2026-11-30)** via `scratch/try_main.py`. Done: `prompts.py`, `tools.py` (empty `TOOL_POOL`), `recipe-creation/SKILL.md` draft, skill/tool-pool test, agent-side `RecipeReply | TextContent` reply union. **Still to do:** (a) `sources`: the LLM fills it with made-up URLs (got `https://www.google.com`): drop it from the LLM's schema or describe it as "leave empty", and fill it in `Main` from grounding chunks; (b) move per-field formatting rules into `Field(description=...)` on `Recipe` (first run used US terms like "skillet" and "aluminum foil", and long sentences as `suggested_tweaks` chips); (c) try it in `adk web`.
 4. ~~Runner~~ `Main` in `app/main.py` done 2026-11-30: `run_agent(uid, text, profile) -> (AgentReply, AgentTrace)`; one instance on `app.state.main`. Still to do: save traces to Firestore once `db.py` exists (`record_trace` only logs the summary for now).
 
-**B. Wire the backend (Step 2)**
+**B. Wire the backend (Step 2).** Step-by-step guide: [docs/guides/step2-api-wiring.md](guides/step2-api-wiring.md). The user is doing it and Claude reviews. Fix first: `run_agent` returns a dict where callers expect a tuple, and `load_dotenv("backend\.env")` is relative.
 5. Firebase console: add Firebase to the GCP project, enable the Google sign-in provider, register a web app. Then real `auth.py` (`firebase_admin.auth.verify_id_token`).
 6. Minimal `db.py` (chats + messages in Firestore; the database already exists from `setup.sh`).
 7. Real `POST /chats` + `POST /chats/{id}/messages` (non-streaming JSON).
@@ -45,12 +45,13 @@ The running record of work on this project, so any new Claude Code session (or I
 4. Router walkthrough using `chats.py` as the worked example (the "how to read a route" guide at its top), when the user wants it.
 
 ## Teaching notes (where the user's understanding is)
-The user is a backend AI engineer learning fullstack (see HANDOFF "About me"). As of 2026-11-21 they understand:
+The user is a backend AI engineer learning fullstack (see "About me and how to work with me" in CLAUDE.md). As of 2026-11-21 they understand:
 - The frontend and backend are two programs talking HTTP + JSON. The contract and Pydantic models define the shapes; FastAPI → `/openapi.json` → `openapi-typescript` → TS types.
 - Why `models/` is a separate package: it's imported by routers, agents, db and safety alike.
 - **Four roles of model classes:** request body (`FeedbackRequest`), response body (`RecipeUserState`, `ChatDetail`), stored-only document (`Event`, sent over the API only inside `DataExport`), and nested building block (`TextContent`, `Ingredient`). A class is "top-level" if it appears in a router signature (`body:` or `->`).
 - Request models act as whitelists: `ProfileUpdate` vs `UserProfile`, so the client can't set server-owned fields.
 - The full chat round trip: `GET /chats` → `POST /chats` → `POST /chats/{id}/messages` streaming status/message/done → `GET /chats/{id}` returning the history.
+- FastAPI mechanics (2026-12-04), written up in [learning/fastapi-request-flow.md](learning/fastapi-request-flow.md): app vs uvicorn, startup + `lifespan`, where routes are registered, `/docs` sends real requests, how parameters are filled (path / body / `Depends`, nested + cached), `send_message` → `handle_message` as a plain call, generators + SSE, why routes return models (contract-first). Not yet tried: the VS Code debugger.
 - Migrations (2026-11-22): Firestore stores each document in the shape it was written in; fix old shapes with read-time upgrades (`schema_version` + a `model_validator`) or a one-off re-runnable script. API renames use expand → migrate → contract, because old frontends stay in use after a deploy. Change models freely until pilot data exists.
 
 **Pending quiz (the user asked to come back to it):** using `chat.py`:
@@ -83,9 +84,24 @@ The user is a backend AI engineer learning fullstack (see HANDOFF "About me"). A
 | 2026-11-30 | Sub-agents (`AgentTool`) for domains further from food, separate agents behind their own endpoints for features with their own UI entry, and a router once there are several agents: **all deferred past the MVP** (HANDOFF §6 step 7) | Only one agent in the MVP; rule recorded now so extensions follow it |
 | 2026-11-30 | Routing evals (~5 prompts per skill, including near-misses) are part of the eval set | Skill selection fails silently and degrades as skills are added |
 | 2026-11-30 | Unit tests live in `backend/tests/unit/`, mirroring `app/`; pytest runs with `--import-mode=importlib` | The user's choice: a base for unit testing; room for `tests/integration/` later |
+| 2026-12-04 | `docs/` layout: `progress.md` + `api-contract.md` at the top, build guides in `docs/guides/`, explainers and cheat sheets in `docs/learning/`, index in `docs/README.md`. "About me / how to work with me" moved to `CLAUDE.md` (HANDOFF points there) | The user's request: separate work from learning material; learning is the main goal, so explanations are kept as docs |
+| 2026-12-04 | Firestore code lives in `app/firebase/db.py` (+ a README on the layout), not `app/db.py` | The user's choice |
 | 2026-11-27 | **Observability is Google-only:** Cloud Logging + Cloud Trace (ADK OTel, from Step 2). No Langfuse/third-party tracing | The user's choice: built on GCP, no new vendor or data processor. Message content kept out of spans (allergy data, deletability) |
 
 ## Log
+
+### 2026-12-04: FastAPI walkthrough, docs reorganised
+- Reviewed the user's Step 2 work (parts B–C done; open issues listed in Current status). Explained FastAPI startup, `/docs`, dependency resolution and the `send_message` → `handle_message` → agent → SSE flow; summarised in `docs/learning/fastapi-request-flow.md`.
+- **Surprise:** the guide's D2 import list left out `Chat`. On Python 3.13, type hints in a `def` are evaluated at import, so this crashes `main.py` on import with `NameError` (not only an editor warning). Fixed in the guide; the user added the import.
+- Docs split into `guides/` and `learning/` with an index (`docs/README.md`); links updated. "How to work with me" now lives in `CLAUDE.md`.
+
+### 2026-12-02: GCP setup cheat sheet
+- Added `docs/gcp-setup-cheatsheet.md` (now `docs/learning/`) (the user's personal reference): the commands run by hand before `infra/setup.sh` (`gcloud auth login`, `config set project`, `auth application-default login`, `set-quota-project`, the read-only checks), what `setup.sh` does, the checks afterwards, and CLI login vs ADC. Rebuilt from PowerShell history + `%APPDATA%\gcloud\logs`.
+
+### 2026-12-01: API wiring guide
+- Wrote `docs/step2-api-wiring.md`: FastAPI and Firestore basics, then steps A–F (bug fixes → `db.py` `ChatRepo` → `deps.py` → `POST/GET /chats` → `Main.handle_message` + SSE `send_message` → tests with `dependency_overrides` → Firebase Auth).
+- Checked in this repo's versions: a `TYPE_CHECKING` forward ref works as a FastAPI dependency type (`Annotated["Main", Depends(get_main)]`), and yielding models from an `EventSourceResponse` route sends `data: {json}\n\n` lines. `google-cloud-firestore` 2.34 is already installed through `firebase-admin`.
+- Plan: for the skeleton, a recipe is stored both inside its chat message and at `users/{uid}/recipes/{id}`. Switch the message to a `recipe_id` when Slice 3 adds `user_state` updates.
 
 ### 2026-11-30 (night): first end-to-end runs
 - `scratch/try_main.py "<message>"` runs one message through `Main.run_agent` from the terminal (`asyncio.run`) and prints the reply + trace summary. In the interactive window, use `await Main().run_agent(...)` instead.

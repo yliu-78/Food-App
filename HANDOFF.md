@@ -8,13 +8,9 @@
 
 **Background.** I'm an AI engineer. Most of my work has been backend and Python, and mostly local builds: models, pipelines and scripts that run on my own machine. I have little experience deploying things to the cloud. My only frontend experience is Streamlit apps, so I've never built a separate frontend that talks to a backend over HTTP, and I haven't used TypeScript, React, Next.js or CSS frameworks.
 
-**Why I'm building this.** It's a real product with real pilot users, but it's also how I'm **learning fullstack development, with a particular focus on deployment**: Cloud Run, Firebase, IAM, secrets, CI/CD, and running a frontend and backend as separate services. Understanding how the pieces fit together matters as much as shipping them.
+**Why I'm building this.** It's a real product with real pilot users, but **primarily** it's how I'm **learning fullstack development, with a particular focus on deployment**: Cloud Run, Firebase, IAM, secrets, CI/CD, and running a frontend and backend as separate services. Understanding how the pieces fit together matters as much as shipping them.
 
-**How to work with me:**
-- Explain frontend and deployment concepts from first principles, using Python, Streamlit or backend analogies where they help. Don't assume I know frontend or cloud vocabulary.
-- When you introduce a new tool, pattern or command, briefly say **why** it's needed and what problem it solves, not only how to use it.
-- On backend and Python work, you can be terser. That's my home ground, and I'm happy to write parts of it myself and have you review them.
-- Prefer approaches I can understand and debug myself over clever ones I'd have to take on trust.
+**How to work with me:** see "About me and how to work with me" in [CLAUDE.md](CLAUDE.md), the single source for this. In short: learning is the main goal; I write most of the code and Claude explains and reviews.
 
 ## 1. Product summary
 
@@ -62,8 +58,11 @@ food-app/
 ├── HANDOFF.md                # this file: the spec
 ├── frontend-design/          # Step 0: mockups (PNG/PDF/HTML) + user flow (these are the wireframes)
 ├── docs/
+│   ├── README.md             # index of the docs folder
 │   ├── progress.md           # session log: what's done, decisions, next steps
-│   └── api-contract.md       # Step 0: conventions, behaviour notes, screen → field mapping
+│   ├── api-contract.md       # Step 0: conventions, behaviour notes, screen → field mapping
+│   ├── guides/               # step-by-step build guides (work), e.g. step2-api-wiring.md
+│   └── learning/             # explainers + cheat sheets (my reference), e.g. fastapi-request-flow.md
 ├── backend/
 │   ├── pyproject.toml
 │   ├── Dockerfile

@@ -15,6 +15,8 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from google.cloud import firestore
+
 
 from dotenv import load_dotenv
 
@@ -24,8 +26,10 @@ from dotenv import load_dotenv
 # API key. The path is anchored to this file, not the current folder, so it works
 # from any terminal or the interactive window. It never overrides variables that are
 # already set, so on Cloud Run (which sets them itself, with no .env) it does nothing.
-# load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-load_dotenv("backend\.env")
+try:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+except:
+    load_dotenv("backend\.env")
 
 import google.adk  # noqa: E402  (after load_dotenv on purpose)
 from fastapi import FastAPI
@@ -37,11 +41,20 @@ from backend.app.agents.food_agent.agent import AgentReply
 from backend.app.agents.food_agent.agent import root_agent as food_agent
 from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
+from backend.app.firebase.db import ChatRepo
+
+from collections.abc import AsyncIterator
+from backend.app.agents.food_agent.agent import RecipeReply
+from backend.app.models import (AllergenCheck, ChatMessage, DoneEvent, ErrorEvent, Chat,
+    GenerationMetadata, MessageContent, MessageEvent, RecipeContent, SendMessageRequest,
+    StoredRecipe, StreamEvent, TextContent)
 
 logger = logging.getLogger("food_app.agent")
 
 APP_NAME = "food_app"
-
+DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # until profile_context.py (part D)
+PIPELINE_VERSION = "food_agent_v0"
+DAILY_LIMIT = 30  # real counter in Slice 5
 
 class Main:
     """Owns the Runner and runs one agent request at a time per call.
@@ -51,7 +64,8 @@ class Main:
     Firestore (chats/messages) is the source of truth for conversation history.
     """
 
-    def __init__(self, sessions: BaseSessionService | None = None):
+    def __init__(self, repo: ChatRepo, sessions: BaseSessionService | None = None):
+        self.repo = repo
         # One shared in-memory store; each request deletes its own session, so it
         # doesn't grow. Pass another service in tests if needed.
         self.sessions = sessions or InMemorySessionService()
@@ -60,6 +74,72 @@ class Main:
         self.food_agent_runner = Runner(
             app_name=APP_NAME, agent=self.food_agent, session_service=self.sessions
         )
+
+    async def handle_message(self, uid: str, chat: Chat, body: SendMessageRequest
+                             ) -> AsyncIterator[StreamEvent]:
+        started = time.monotonic()
+
+        # 1. Save the user's message first, so it isn't lost if the agent fails.
+        user_msg = await self.repo.add_message(uid, chat.id, "user", TextContent(text=body.text))
+        yield MessageEvent(message=user_msg)
+
+        # 2. Run the agent. The servings / max-time controls become part of the text for now.
+        prompt = body.text
+        if body.servings:
+            prompt += f"\n(Serves {body.servings}.)"
+        if body.max_minutes:
+            prompt += f"\n(Max {body.max_minutes} minutes total.)"
+        try:
+            outputs = await self.run_agent(uid, prompt, DEV_PROFILE)
+            reply = outputs["reply"]
+            trace = outputs["trace"]
+        except Exception:
+            logger.exception("agent failed")  # the trace was already recorded inside run_agent
+            yield ErrorEvent(code="generation_failed", message="Something went wrong. Please try again.")
+            return
+        if reply is None:
+            yield ErrorEvent(code="generation_failed", message="No reply was produced.")
+            return
+
+        # 3. Turn the agent's reply into what the API stores and shows.
+        content = self.to_message_content(reply, chat.id, prompt, trace)
+        # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
+
+        # 4. Save it, then send it.
+        is_recipe = isinstance(content, RecipeContent)
+        if is_recipe:
+            await self.repo.save_recipe(uid, content.recipe)
+        assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
+        await self.repo.touch_chat(
+            uid, chat.id,
+            title=body.text[:60] if chat.title == "New session" else None,  # first message names the chat
+            new_recipe=is_recipe,
+        )
+        yield MessageEvent(message=assistant_msg)
+        yield DoneEvent(latency_ms=int((time.monotonic() - started) * 1000),
+                        usage_remaining=DAILY_LIMIT)
+
+    def to_message_content(self, reply: AgentReply, chat_id: str, prompt: str,
+                           trace: AgentTrace) -> MessageContent:
+        """AgentReply (only what the LLM decided) → MessageContent (what the API shows).
+        This is where the system adds what the LLM must not make up."""
+        c = reply.content
+        if isinstance(c, TextContent):
+            return c
+        stored = StoredRecipe(
+            id=uuid.uuid4().hex,
+            chat_id=chat_id,
+            recipe=c.recipe,  # TODO A3(a): replace recipe.sources with URLs from grounding chunks
+            # PLACEHOLDER until safety/allergens.py exists (part D). Not a real check.
+            allergen_check=AllergenCheck(passed=True, checked_allergens=[]),
+            generation=GenerationMetadata(
+                prompt=prompt, model=trace.model, pipeline_version=PIPELINE_VERSION,
+                latency_ms=trace.latency_ms, input_tokens=trace.input_tokens,
+                output_tokens=trace.output_tokens, search_queries=trace.search_queries,
+            ),
+            created_at=datetime.now(UTC),
+        )
+        return RecipeContent(recipe=stored)
 
     async def run_agent(
         self, uid: str, text: str, profile: str, request_id: str | None = None
@@ -81,6 +161,7 @@ class Main:
             async for _event in self.food_agent_runner.run_async(
                 user_id=uid, session_id=request_id, new_message=message
             ):
+                # import pdb; pdb.set_trace()
                 pass  # Slice 1: map events to SSE status chips here
         except Exception as e:
             error = repr(e)
@@ -98,7 +179,11 @@ class Main:
             self.record_trace(trace)
 
         reply = session.state.get("reply")  # written by output_key="reply"
-        return (AgentReply.model_validate(reply) if reply else None), trace
+        return {
+            "reply": AgentReply.model_validate(reply) if reply else None,
+            "session": session,
+            "trace": trace
+        }
 
     def build_trace(
         self,
@@ -151,10 +236,16 @@ class Main:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Code before `yield` runs once when the server starts; after, when it stops.
-    app.state.main = Main()
+    # Runs once at server start. One Firestore client for the whole server: it keeps
+    # a pool of connections open, so creating one per request would be slow.
+    # Note that "app" will be available as part of the request object.
+    client = firestore.AsyncClient()
+    app.state.repo = ChatRepo(client)
+    app.state.main = Main(repo=app.state.repo)
     yield
+    # Runs once at shutdown.
     await app.state.main.close()
+    client.close()
 
 
 app = FastAPI(title="Food App API", lifespan=lifespan)
