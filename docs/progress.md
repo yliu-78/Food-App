@@ -7,11 +7,12 @@ The running record of work on this project, so any new Claude Code session (or I
 ---
 
 ## Current status
-- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); now wiring the API (part B).
+- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); API wired (part B); frontend skeleton written and builds; next: the user runs it locally, then deploy (part C).
 - **Done:** Step 0 (mockups, models, stub routers, API contract, tests) committed in `89d7434`; `.gitignore`; `uv` working; `infra/setup.sh` run.
 - **Repo cleanup to do:** `__pycache__/*.pyc` were committed before the `.gitignore` existed (`git rm -r --cached` them); delete the stray `backend/__init__.py`; `scratch.py` (root) is a throwaway probe.
-- **In progress:** Step 2 wiring ([guide](guides/step2-api-wiring.md)), written by the user. As of 2026-12-04: parts B–C done (`app/firebase/db.py` `ChatRepo`, Firestore client in `lifespan`, `app/deps.py`, real `POST /chats` + `GET /chats/{id}`); D2/D3 (`Main.handle_message`, streaming `send_message`) written, not yet run. **Open issues:** `run_agent` still returns a dict but `handle_message` unpacks a tuple (A1); `Main(repo)` is required, which breaks 3 tests in `test_main.py` and `try_main.py` (make it `repo: ChatRepo | None = None`); bare `except:` + `"backend\.env"` around `load_dotenv`; empty stray `backend/app.py`.
-- **Not started:** `config.py`, vocab lists, `safety/`, evals, frontend code.
+- **In progress:** Step 2 wiring ([guide](guides/step2-api-wiring.md)), written by the user. As of 2026-12-04: parts B–C done (`app/firebase/db.py` `ChatRepo`, Firestore client in `lifespan`, `app/deps.py`, real `POST /chats` + `GET /chats/{id}`); D2/D3 (`Main.handle_message`, streaming `send_message`) written; the user fixed the bug hit in D4 (2026-12-04). Parts A–D done (2026-12-05); Firebase attached to `numeric-drummer-515122-g4`. Tests deferred (the user will do them in bulk later; 3 `test_main.py` tests fail until `Main(repo)` is optional).
+- **Frontend skeleton (2026-12-05, written by Claude at the user's request):** `frontend/` (Next.js 16.5, React 19, Tailwind 4, Firebase JS SDK 13, pnpm), explained in [learning/frontend-skeleton.md](learning/frontend-skeleton.md). `pnpm build` passes; not yet run against the real backend (needs the user's Firebase web config in `frontend/.env.local`).
+- **Not started:** `config.py`, vocab lists, `safety/`, evals.
 
 ## Next steps
 
@@ -20,22 +21,23 @@ The running record of work on this project, so any new Claude Code session (or I
 1. ~~`uv add google-adk pydantic-settings firebase-admin`~~ done 2026-11-29 (ADK 2.15.1, google-genai 2.34.0). Still to do: `app/config.py` (replaces the `load_dotenv` in `scratch.py`).
 2. **Grounding test, folded into A3/A4 (the user's choice, 2026-11-29):** check `AgentTrace.search_queries` / the events' `grounding_metadata` on the first real runs. Originally: one `google-genai` call, `gemini-3.5-flash` in `europe-west2`, Google Search tool + `Recipe` as response schema. Check (a) the JSON validates and (b) `grounding_metadata` has chunks. The result decides direct search vs `AgentTool` search (HANDOFF §6 step 3).
 3. Bare `agents/food_agent/`: **works end to end (2026-11-30)** via `scratch/try_main.py`. Done: `prompts.py`, `tools.py` (empty `TOOL_POOL`), `recipe-creation/SKILL.md` draft, skill/tool-pool test, agent-side `RecipeReply | TextContent` reply union. **Still to do:** (a) `sources`: the LLM fills it with made-up URLs (got `https://www.google.com`): drop it from the LLM's schema or describe it as "leave empty", and fill it in `Main` from grounding chunks; (b) move per-field formatting rules into `Field(description=...)` on `Recipe` (first run used US terms like "skillet" and "aluminum foil", and long sentences as `suggested_tweaks` chips); (c) try it in `adk web`.
-4. ~~Runner~~ `Main` in `app/main.py` done 2026-11-30: `run_agent(uid, text, profile) -> (AgentReply, AgentTrace)`; one instance on `app.state.main`. Still to do: save traces to Firestore once `db.py` exists (`record_trace` only logs the summary for now).
+4. ~~Runner~~ `Main` in `app/main.py` done 2026-11-30: `run_agent(uid, text, profile) -> {"reply", "session", "trace"}`; one instance on `app.state.main`. Still to do: save traces to Firestore once `db.py` exists (`record_trace` only logs the summary for now).
 
-**B. Wire the backend (Step 2).** Step-by-step guide: [docs/guides/step2-api-wiring.md](guides/step2-api-wiring.md). The user is doing it and Claude reviews. Fix first: `run_agent` returns a dict where callers expect a tuple, and `load_dotenv("backend\.env")` is relative.
-5. Firebase console: add Firebase to the GCP project, enable the Google sign-in provider, register a web app. Then real `auth.py` (`firebase_admin.auth.verify_id_token`).
+**B. Wire the backend (Step 2).** Step-by-step guide: [docs/guides/step2-api-wiring.md](guides/step2-api-wiring.md). The user is doing it and Claude reviews.
+5. ~~Real `auth.py`~~ done 2026-12-05 (`verify_id_token`, `DEV_AUTH` fallback). Firebase attached to the project; **the user still enables the Google provider + registers the web app** (steps in learning/frontend-skeleton.md §8).
 6. Minimal `db.py` (chats + messages in Firestore; the database already exists from `setup.sh`).
 7. Real `POST /chats` + `POST /chats/{id}/messages` (non-streaming JSON).
-8. CORS + `ErrorResponse` exception handlers in `main.py`.
+8. ~~CORS~~ done 2026-12-05 (`CORS_ORIGINS`). Still to do: `ErrorResponse` exception handlers in `main.py`.
 
 **C. Deploy (Step 2)**
 9. Dockerfile + `gcloud run deploy` as the service account; env vars incl. `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`; Cloud Trace on.
-10. Bare Next.js on Firebase App Hosting: Google sign-in, text box, raw JSON.
+10. Bare Next.js: **code done** (`frontend/`), run locally first (two terminals), then deploy to Firebase App Hosting.
 11. Sign in on a phone, get a recipe from production.
 
 **D. Make the agent good (rest of Step 1). Must be done before pilot users (~13 Dec)**
 12. `app/vocab/` lists + `tests/test_vocab.py`; `tests/test_allergens.py` **first**, then `safety/allergens.py` (pure function → `AllergenCheck`). The user may write parts; review.
-13. `profile_context.py` (takes a `UserProfile` for now), wired into the agent.
+13. `profile_context.py` (takes a `UserProfile` for now), wired into the agent. Include `about_me` and memory notes (HANDOFF §5 "Memory").
+13b. **Flexible recipe + memory (decided 2026-12-05, HANDOFF §5, §6).** Model changes, cheapest now (no pilot data): `Step` + `RecipeNote` + `notes` on `Recipe`, `message` on `RecipeReply`/`RecipeContent`, `parent_recipe_id` on `StoredRecipe`, markdown in `TextContent`; update the `recipe.py` docstring ("no free-form markdown" is no longer true) and `recipe-creation/SKILL.md`. Then `about_me` on `UserProfile`, `models/memory.py`, `remember`/`forget` tools + `MemoryRepo` (Slice 2), allergen checker scanning free text (with item 12), memory + free-text-ingredient evals (with item 14). Guide: [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) (written 2026-12-05; the user is following it).
 14. `evals/` + runner; write the measured latency and cost per recipe here.
 
 ### Later
@@ -84,11 +86,35 @@ The user is a backend AI engineer learning fullstack (see "About me and how to w
 | 2026-11-30 | Sub-agents (`AgentTool`) for domains further from food, separate agents behind their own endpoints for features with their own UI entry, and a router once there are several agents: **all deferred past the MVP** (HANDOFF §6 step 7) | Only one agent in the MVP; rule recorded now so extensions follow it |
 | 2026-11-30 | Routing evals (~5 prompts per skill, including near-misses) are part of the eval set | Skill selection fails silently and degrades as skills are added |
 | 2026-11-30 | Unit tests live in `backend/tests/unit/`, mirroring `app/`; pytest runs with `--import-mode=importlib` | The user's choice: a base for unit testing; room for `tests/integration/` later |
+| 2026-12-05 | **Memory layer (1b):** user-written `about_me` + agent-written memory notes (`users/{uid}/memories`, one fact per note, via always-on `remember`/`forget` tools), fed through `build_profile_context()`; visible/deletable on the profile page; never holds allergies/diets. Not Vertex AI Memory Bank | The user wants a free-flowing, long-term profile alongside the fixed fields. Separate notes can't be silently lost or distorted, and the user can see each one; own Firestore = no new paid service, easy deletion |
+| 2026-12-05 | **Recipe = structured core + flexible slots** (`Step.text/tip`, titled markdown `notes`, a conversational `message`); the LLM never invents fields. Tweaks return a complete new recipe with `parent_recipe_id` + a `message` explaining the change. Allergen checker also scans the free text. Replaces "structured only, no free-form markdown" | The user wants tone, nuance, guidance and per-user formatting. Code still gets the fields it relies on; arbitrary LLM fields couldn't be rendered, typed or evaluated |
 | 2026-12-04 | `docs/` layout: `progress.md` + `api-contract.md` at the top, build guides in `docs/guides/`, explainers and cheat sheets in `docs/learning/`, index in `docs/README.md`. "About me / how to work with me" moved to `CLAUDE.md` (HANDOFF points there) | The user's request: separate work from learning material; learning is the main goal, so explanations are kept as docs |
-| 2026-12-04 | Firestore code lives in `app/firebase/db.py` (+ a README on the layout), not `app/db.py` | The user's choice |
+| 2026-12-04 | Firestore code lives in `app/databases/firebase.py` (+ a README on the layout), not `app/db.py` (moved from `app/firebase/db.py` 2026-12-05) | The user's choice |
+| 2026-12-05 | Claude writes the frontend code; the user learns it afterwards from `docs/learning/` explainers (not step-by-step guides) | The user's choice: behind schedule, frontend is all new; backend stays user-written |
+| 2026-12-05 | Auth: real `verify_id_token` always for requests with a token; `DEV_AUTH=true` (local `.env` only, never Cloud Run) makes token-less requests `dev-user`. CORS origins from `CORS_ORIGINS` (default `http://localhost:3000`) | `/docs` + curl keep working locally; the frontend always uses real auth |
+| 2026-12-05 | `Main.run_agent` returns a dict `{"reply", "session", "trace"}`, not a tuple | The user's choice: the session is handy while debugging |
 | 2026-11-27 | **Observability is Google-only:** Cloud Logging + Cloud Trace (ADK OTel, from Step 2). No Langfuse/third-party tracing | The user's choice: built on GCP, no new vendor or data processor. Message content kept out of spans (allergy data, deletability) |
 
 ## Log
+
+### 2026-12-05: frontend skeleton + real auth + CORS
+- Backend: `auth.py` verifies Firebase ID tokens (lazy `firebase_admin` init; `DEV_AUTH` fallback added to `backend/.env`); `CORSMiddleware` in `main.py`. Checked with TestClient: no header → dev-user / 401 depending on `DEV_AUTH`, bad token → 401, preflight from :3000 allowed, other origins refused.
+- Frontend: scaffolded with `create-next-app` (defaults: `cacheComponents`, Tailwind via the Turbopack loader), trimmed to `app/{layout,page}.tsx`, `lib/{firebase,api}.ts`, `.env.example`. pnpm 12 blocks dependency install scripts by default; `pnpm-workspace.yaml` lists them as not allowed (none are needed). SSE read by hand with `fetch` (`EventSource` can't POST or send headers); FastAPI sends `: ping` every 15 s, which the reader skips.
+- Review pass: a missing/incomplete `.env.local` now shows a readable message instead of crashing. `pnpm install` run in `frontend/` (works inside OneDrive; Turbopack's "waiting for the filesystem to settle" is OneDrive syncing `node_modules`, harmless); `pnpm dev` serves the page. Windows setup gotchas (restart VS Code for PATH; PowerShell `RemoteSigned` for `npm.ps1`) added to the doc §8.
+- Wrote [learning/frontend-skeleton.md](learning/frontend-skeleton.md) (from zero: two programs, vocab, HTTP/REST, files, sign-in, SSE, CORS, setup, debugging).
+
+### 2026-12-05: Step 2 wiring reviewed; Firebase attached
+- Parts A–D of the step 2 guide done; `run_agent`'s dict return is now documented (signature, guide A1/D2, learning doc). Firebase was attached to the existing GCP project (first attempt created a separate project, named after the ID; deleted). Next: auth (F2), CORS, then the frontend skeleton.
+
+### 2026-12-05: memory notes get wiki-style sections
+- Compared pre-built memory systems (ADK in-memory, Vertex AI Memory Bank, Mem0, LangMem, Letta, Zep) with a custom one; the user chose custom on Firestore. Each note gains a `section` field (seed list + agent-created sections); `build_profile_context()` groups by section and renders markdown. Updated HANDOFF §5 (Memory) + §6 (`remember(text, section)`) and the step2b guide.
+
+### 2026-12-05: guide for memory + flexible recipe (item 13b)
+- Wrote [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) for the user to follow. Task 1 (memory): `about_me`, `models/memory.py`, `ProfileRepo` (profile + memories) in `databases/firebase.py`, pure `profile_context.py`, `MemoryTools` class in `agents/memory/tools.py` injected via `build_food_agent(memory_tools)` / `Main(profiles=...)`. Task 2 (recipe): `Step`, `RecipeNote`, `notes`, `message` (agent + API), `parent_recipe_id`, field descriptions, SKILL.md, and a code-generated `recipe_to_markdown()`.
+- Verified against installed ADK 2.15: a bound async method works as a tool; `self` and `tool_context` are hidden from the model's schema; `tool_context.user_id` is the Runner's `user_id`.
+
+### 2026-12-05: flexible profile and recipes (design)
+- The user found the profile and recipe too rigid. Agreed design: structured fields for what code relies on, free text for what only the LLM reads. Profile gets a memory layer (`about_me` + agent-written notes); recipes get flexible slots (`Step` tips, `notes`, `message`). Recorded in HANDOFF §4, §5 (layers table, collections, `UserProfile`, new "Memory" section), §6 (behaviour, recipe schema, memory tools, allergen checker scans free text, tweaks as new versions), §8, §9, §10 (memory evals, free-text ingredient check), §11 (Slices 1, 2, 4), §12, §13. No code changed yet (Next steps 13b).
 
 ### 2026-12-04: FastAPI walkthrough, docs reorganised
 - Reviewed the user's Step 2 work (parts B–C done; open issues listed in Current status). Explained FastAPI startup, `/docs`, dependency resolution and the `send_message` → `handle_message` → agent → SSE flow; summarised in `docs/learning/fastapi-request-flow.md`.

@@ -65,6 +65,12 @@ class UserProfile(BaseModel):
     onboarding_completed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    about_me: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Free text in the user\'s own words (onboarding \"Anything else?\", profile page). "
+        "Read only by the LLM. Allergies and diets belong in `hard`, not here.",
+    )
 
 
 class ProfileUpdate(BaseModel):
@@ -79,6 +85,12 @@ class ProfileUpdate(BaseModel):
     soft: SoftPreferences = SoftPreferences()
     practical: Practical = Practical()
     complete_onboarding: bool = False  # true on the last onboarding step
+    about_me: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Free text in the user\'s own words (onboarding \"Anything else?\", profile page). "
+        "Read only by the LLM. Allergies and diets belong in `hard`, not here.",
+    )
 
 
 class UsageInfo(BaseModel):

@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, HTTPException, Request
 
 from backend.app.auth import CurrentUser
-from backend.app.firebase.db import ChatRepo
+from backend.app.databases.firebase import ChatRepo
 from backend.app.models import Chat
 
 if TYPE_CHECKING:  # editor-only import; at runtime this would be circular

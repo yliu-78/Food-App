@@ -73,7 +73,7 @@ food-app/
 │   │   ├── config.py         # pydantic-settings (model name, MOCK_LLM, limits)
 │   │   ├── db.py             # Firestore client + repositories
 │   │   ├── vocab/            # fixed vocabularies: allergens, diets, cuisines, ingredients + synonyms
-│   │   ├── models/           # Pydantic: common, profile, recipe, chat, event, export (+ features later)
+│   │   ├── models/           # Pydantic: common, profile, memory, recipe, chat, event, export (+ features later)
 │   │   ├── routers/          # me.py, profile.py, vocab.py, chats.py, recipes.py, feedback.py
 │   │   ├── events.py         # event logger (append-only)
 │   │   ├── features.py       # rebuild user_features from events
@@ -106,21 +106,25 @@ food-app/
 ### Why Firestore
 The app's data is mostly small, structured records that are updated often. Firestore gives us queries ("last 20 recipes, newest first"), partial updates, transactions (for the rate-limit counter), security rules tied to Firebase Auth, a free tier, and zero cost when idle. Cloud Storage only stores whole files, so it's used only for things like eval outputs, exports and future model files. Firestore is weak at analytics, so when the recommender arrives, events are exported to BigQuery (a new paid service, so ask me first).
 
-### Design principle: four layers
+### Design principle: layers
 | Layer | Holds | MVP | Later |
 |---|---|---|---|
-| 1. Stated profile | What the user told us | `users/{uid}` with `schema_version` | Same document, new optional fields |
+| 1. Stated profile | What the user told us, **structured** | `users/{uid}` with `schema_version` | Same document, new optional fields |
+| 1b. Memory *(added 2026-12-05)* | What the user or agent wrote down, **free text** | `about_me` on `users/{uid}` + `users/{uid}/memories/{id}` | Same; retrieval/summarising only if it outgrows the prompt |
 | 2. Event log | Everything the user did | Append-only `events` collection | Exported to BigQuery for training |
 | 3. Derived features | What we inferred | `user_features/{uid}`, **rebuilt from events** | Embeddings or model outputs, same slot |
 | 4. Profile view | What the agents see | `build_profile_context(uid)` | Same function, richer inputs |
 
-Agents never read raw profile fields. They only call `build_profile_context()`.
+Agents never read raw profile fields or memories. They only call `build_profile_context()`.
+
+**Structured vs free text, the rule:** anything code must rely on (enforcing allergies and diets, filtering, recommender features) is a structured field. Everything else that makes the agent feel personal (tastes, household quirks, formatting wishes, past reactions) can be free text, because only the LLM reads it.
 
 ### Collections
 ```
-users/{uid}                        # stated profile (layer 1)
+users/{uid}                        # stated profile (layer 1) + about_me (layer 1b)
+users/{uid}/memories/{memoryId}    # agent/user-written memory notes (layer 1b)
 user_features/{uid}                # derived features (layer 3), rebuildable
-users/{uid}/recipes/{recipeId}     # generated recipes (saved or not) + generation metadata + user_state; chat_id points back
+users/{uid}/recipes/{recipeId}     # generated recipes (saved or not) + generation metadata + user_state; chat_id points back; parent_recipe_id links tweak versions
 users/{uid}/chats/{chatId}         # chat sessions (see §6 "Chat sessions")
 users/{uid}/chats/{chatId}/messages/{messageId}
 events/{eventId}                   # top-level, append-only (layer 2); top-level so export is one collection
@@ -160,10 +164,33 @@ class UserProfile(BaseModel):
     hard: HardConstraints
     soft: SoftPreferences = SoftPreferences()
     practical: Practical = Practical()
+    about_me: str | None = None       # layer 1b: user-written free text (onboarding "Anything else?", profile page)
     created_at: datetime
     updated_at: datetime
 ```
 New fields are always optional with defaults, so old documents keep loading. Soft weights act as **cold-start priors** that a future model blends with what it learns.
+
+### Memory (layer 1b, added 2026-12-05)
+Free-text knowledge about the user, for the LLM only. Two sources:
+- **`about_me`** (on `UserProfile`): written by the user, in their own words.
+- **Memory notes** (`users/{uid}/memories/{id}`): short notes the **agent** saves during chat through `remember` / `forget` tools ("prefers grams over cups", "has a wok, no oven", "found the last curry too salty").
+
+```python
+class Memory(BaseModel):
+    id: str
+    section: str                       # wiki-style heading, e.g. "Kitchen & equipment" (added 2026-12-05)
+    text: str                          # one fact per note, a sentence or two
+    source: Literal["agent", "user"]   # who wrote it
+    created_at: datetime
+    updated_at: datetime
+```
+Rules:
+- **One note per fact, never one blob the LLM rewrites.** Adding a note never touches the others, so nothing is silently lost or distorted, and the user can see and delete each one.
+- **Sections, wiki-style** *(added 2026-12-05)*: each note has a `section`. There's a seed list ("Tastes", "Kitchen & equipment", "Household", "Formatting", "Past recipes"), and the agent may start a new section when none fits. The prompt always shows the existing section names so the agent reuses them instead of creating near-duplicates. Sections exist only as a field on notes (no section documents), so there's still nothing for the LLM to rewrite. `build_profile_context()` groups the notes by section and renders them as markdown (`## Section` + bullets with note ids). Storage is structured; the presentation is markdown.
+- **Memory never holds hard constraints.** If an allergy or diet comes up in chat, the agent proposes adding it to `hard` (which the user confirms; exact UI decided in Slice 2) and never stores it only as a note, because the allergen checker only enforces structured fields.
+- **Visible and deletable:** the profile page lists the notes ("What the assistant remembers"); they're included in "Download my data" and removed by "Delete profile".
+- Small enough to go whole into the prompt via `build_profile_context()`: no vector search. Cap the count (about 50) and revisit if it grows.
+- Not chosen for the MVP: ADK memory services / **Vertex AI Memory Bank** (managed extraction). A new paid service, data outside `users/{uid}` (harder deletion), built around Agent Runtime. Revisit later; ask first.
 
 ### Event (layer 2)
 ```python
@@ -190,16 +217,17 @@ Rules:
 `features.rebuild(uid)` recomputes `user_features/{uid}` from the event log. For the MVP it uses time-decayed counts and scores per cuisine and ingredient, plus a rejected-ingredients list. It's deterministic with no LLM. Because the features can always be rebuilt from events, we can change the logic or swap in a model and recompute everyone's features.
 
 ### Recipe documents
-Store `Recipe.model_dump()` together with generation metadata: the user's prompt, model name, prompt and pipeline version, research notes, grounding sources, token counts, latency, allergen check result and `schema_version`. This doubles as debugging, eval and training data.
+Store `Recipe.model_dump()` together with generation metadata: the user's prompt, model name, prompt and pipeline version, research notes, grounding sources, token counts, latency, allergen check result and `schema_version`. This doubles as debugging, eval and training data. A recipe produced by tweaking another one stores `parent_recipe_id`, so versions are linked.
 
 ## 6. Recipe agent
 
 ### Behaviour
 - Input: the user's free-text request, plus `build_profile_context(uid)` (loaded server-side, never trusted from the client).
 - It researches the web for ideas and technique through Google Search grounding, then writes an **original** recipe. It must not copy recipe text from websites. It includes links to the sources that inspired it.
-- Output: a **structured** `Recipe` object that the frontend renders as a card. No free-form markdown.
+- Output: a `Recipe` with a **structured core plus flexible text slots** (*changed 2026-12-05*, replaces "structured only, no free-form markdown"), together with a conversational `message`. The frontend renders it as a card.
 
 ### Recipe schema
+**Structured core + flexible slots** (*changed 2026-12-05*). The core is what code relies on: the allergen check, filters, scaling and recommender features. The slots are where the LLM's tone, nuance, clarifications and the user's own formatting wishes go. The LLM never invents new fields (the frontend couldn't render them, the TS types couldn't describe them, and evals couldn't check them). Its "catch-all" is `notes`: a list of titled markdown sections it can add freely, which the frontend renders generically.
 ```python
 class Ingredient(BaseModel):
     name: str
@@ -208,7 +236,17 @@ class Ingredient(BaseModel):
     unit: str | None
     notes: str | None
 
+class Step(BaseModel):                    # flexible slot
+    text: str                             # markdown allowed: tone, nuance, "you'll know it's ready when…"
+    tip: str | None = None                # optional aside for this step
+    timer_minutes: int | None = None      # later: a tap-to-start timer
+
+class RecipeNote(BaseModel):              # flexible slot: the catch-all
+    title: str                            # the LLM's choice: "Why this works", "Make ahead", "No oven?"
+    body: str                             # markdown
+
 class Recipe(BaseModel):
+    # --- structured core ---
     schema_version: int = 1
     title: str
     summary: str
@@ -218,15 +256,31 @@ class Recipe(BaseModel):
     cook_minutes: int
     difficulty: Literal["easy", "medium", "hard"]
     spice_level: Literal["none", "mild", "medium", "hot"]
-    ingredients: list[Ingredient]
+    ingredients: list[Ingredient]         # EVERY ingredient used anywhere must be listed here
     main_ingredient_ids: list[IngredientId]
-    steps: list[str]
     equipment: list[str]
     dietary_tags: list[DietId]
     allergens_present: list[AllergenId]   # model's declaration, double-checked by code
+    sources: list[SourceLink]             # {title, url} from grounding metadata, filled by code
+    # --- flexible slots ---
+    steps: list[Step]
+    notes: list[RecipeNote] = []
     substitutions: list[str]
-    sources: list[SourceLink]             # {title, url} from grounding metadata
+    suggested_tweaks: list[str]           # short chips under the card
+
+# The agent's reply for a recipe (agent side), and RecipeContent (API side), carry
+# a `message: str` (markdown) shown above the card: the conversational part, e.g.
+# "I swapped the cream for cashew because you mentioned…". It's also how the agent
+# explains what it changed in a tweak.
 ```
+
+| Need | Goes in |
+|---|---|
+| Allergen check, filters, scaling, recommender features | the structured core |
+| Tone, nuance, clarifications | `Step.text`, `Step.tip` |
+| Extra sections the LLM decides on | `notes` |
+| Guidance when altering a recipe | `message` |
+| Per-user formatting ("always grams", "short steps") | memory (§5) → prompt → applied in the core (units) and the slots (wording) |
 
 ### Agent design
 **Decided 2026-11-27: a single agent with skills, not a multi-agent system.** (This replaces the earlier research→writer `SequentialAgent` design.) Checked against the ADK docs on 2026-11-27: Python ADK now allows `output_schema` together with tools (Gemini on Vertex supports this natively), and `GoogleSearchTool(bypass_multi_tools_limit=True)` (ADK ≥ 1.16) lets Search share an agent with other tools.
@@ -235,14 +289,14 @@ class Recipe(BaseModel):
 2. *Changed 2026-11-30:* **a thin core, with every capability as a skill**, so new functionality is added as a folder rather than by editing the agent. (This replaces "core recipe-writing rules go in the main instruction".)
    - **Core instruction** (`prompts.py`): only what's true for every feature: who the agent is, that the profile is always given and hard constraints are never broken, when to ask a question instead of acting, and "pick the skill that fits; if none does, answer briefly in text". No recipe content. The profile is added by the instruction function on every call (never a skill).
    - **Skills** (`skills/<name>/SKILL.md`): one per **user intent**, not per workflow step. "Research" and "read preferences" are steps *inside* `recipe-creation`, not skills. Each has a description saying when to use it *and when not to*, the procedure in the body, rarely needed detail in `references/` (read on demand), and the tools it unlocks in `adk_additional_tools`. MVP skills: `recipe-creation`, `recipe-tweaks`.
-   - **Tool pool** (`tools.py`): passed to `SkillToolset(additional_tools=...)`. Skills unlock tools by name, so a tool is only visible once its skill is loaded. Google Search stays always-on because most skills use it.
+   - **Tool pool** (`tools.py`): passed to `SkillToolset(additional_tools=...)`. Skills unlock tools by name, so a tool is only visible once its skill is loaded. Google Search stays always-on because most skills use it. *Added 2026-12-05:* the memory tools `remember(text, section)` / `forget(memory_id)` are also **always-on** (on the agent, not in the pool), because any conversation can reveal a preference. They write to `users/{uid}/memories` (§5); `forget` can only touch the caller's own notes (uid comes from the request, never from the model). The core instruction says what's worth remembering, and that allergies and diets are never stored as memories.
    - **Discovery:** `SkillDiscoveryMode.EAGER`, so the skill catalog is in the prompt and there's no `list_skills` round trip.
    - **Adding a feature:** (1) a skill folder; (2) its tools in `tools.py`, if new; (3) a new reply type in the `models/chat.py` union plus a frontend card, if it returns a new kind of output; (4) a post-check in `Main` (`main.py`), if it needs code-level validation; (5) routing evals (§10). Only (1) and (5) are always needed.
    - **Rules that keep it safe to extend:** post-checks are keyed on the **reply kind**, not the skill (the allergen check runs on every `RecipeContent`, whichever skill made it); a test checks that every `adk_additional_tools` name exists in the tool pool, because a wrong name is skipped **silently**; anything that must always happen lives in code, never in a skill.
    - **Known costs:** (a) latency: ADK sessions last one request, so nearly every message pays one extra model call for `load_skill`. Measure it in the Step 1 evals; if it's too slow, move the most-used skill's procedure into the core instruction (a text move, not a redesign). Installed ADK 2.15 has no supported way to pre-load a skill. (b) Routing gets less reliable as skills are added, because descriptions start to compete, and failures are silent (a worse answer, not an error). Routing evals are the guard. (c) One model, one config and one output schema for every skill; the reply union grows with each feature. (d) Every skill sees the full profile and every unlocked tool. (c) and (d) are the signals that a feature should be a sub-agent instead (step 7).
 3. **VERIFY first (Step 1):** Search grounding combined with structured output is a *preview* feature on Gemini 3, and forum reports say `grounding_metadata` can come back empty. Test `gemini-3.5-flash` in `europe-west2`. If the sources are missing, keep the single agent but call search through `AgentTool(search_agent, propagate_grounding_metadata=True)`.
 4. Safety is never a skill. A skill is a prompt the LLM may or may not load, so the checks below run in code in `Main` (`app/main.py`).
-5. **After generation, in plain Python:** run `safety/allergens.py`, which checks the ingredients (and the model's `allergens_present`) against the user's hard constraints using the vocabulary synonym map. If anything fails, regenerate once with an explicit correction. If it fails again, return an error to the user. Never show a recipe that fails the check.
+5. **After generation, in plain Python:** run `safety/allergens.py`, which checks the ingredients (and the model's `allergens_present`) against the user's hard constraints using the vocabulary synonym map. *Added 2026-12-05:* because the flexible slots are free text, it also scans `message`, `steps` (text + tip), `notes` and `substitutions` for allergen synonyms as a backstop (e.g. "garnish with crushed peanuts" in a note when peanuts aren't in `ingredients`). If anything fails, regenerate once with an explicit correction. If it fails again, return an error to the user. Never show a recipe that fails the check.
 6. Extract source URLs from the grounding metadata into `sources`. Also check Google's display requirements for Search grounding (search suggestions or attribution) and comply in the UI. **VERIFY.**
 7. **Extension path (not in the MVP): sub-agents and a router.** When a domain is further removed from food, choose by this rule:
 
@@ -267,7 +321,9 @@ final      = llm_rerank_and_explain(ranked, extra_vars)   # later
 `CandidateSource` and `Ranker` are small Python Protocols in `app/recommend/`. When the recommender arrives, a model-backed `Ranker` (and possibly a retrieval source) replaces the heuristic and nothing else changes. Later, Firestore's built-in vector search can hold recipe and user embeddings without adding a new service.
 
 ### Chat sessions (decided after the mockups, replaces "single prompt + regenerate")
-The user works in **chat sessions**. Each user message gets an assistant reply whose content is a discriminated union on `kind` (`"recipe"` or `"text"`, with `"restaurants"` added later). A tweak ("make it vegetarian") is just the next message: the backend loads the last few messages from Firestore and passes them to the agent with `build_profile_context()`. ADK sessions are still per-request. "Clear session" empties a chat's messages and unsaved recipes but keeps saved recipes, events and the profile.
+The user works in **chat sessions**. Each user message gets an assistant reply whose content is a discriminated union on `kind` (`"recipe"` or `"text"`, with `"restaurants"` added later). A tweak ("make it vegetarian") is just the next message: the backend loads the last few messages from Firestore and passes them to the agent with `build_profile_context()`. ADK sessions are still per-request.
+
+*Added 2026-12-05:* **altering a recipe** = the agent returns a **complete new recipe** (new `StoredRecipe` with `parent_recipe_id` set) plus a `message` explaining what changed. Not a patch/diff against the old one: patches are fragile, and a complete recipe means the allergen check always runs on the whole thing. **Guidance without a new recipe** ("my sauce split, help") is a `text` reply; `TextContent.text` allows markdown. "Clear session" empties a chat's messages and unsaved recipes but keeps saved recipes, events and the profile.
 
 ### Endpoints
 **The endpoints are defined (as stubs) in `backend/app/routers/` and browsable at `/docs`; the shapes are in `backend/app/models/`; behaviour notes and the screen → field mapping are in [docs/api-contract.md](docs/api-contract.md).** SSE uses FastAPI's native `fastapi.sse.EventSourceResponse` (FastAPI ≥ 0.135). In summary: `GET /me`, `PUT /profile`, `GET /profile/export`, `DELETE /profile/activity`, `DELETE /profile`, `GET /vocab`, `POST|GET /chats`, `GET /chats/{id}`, `POST /chats/{id}/messages` (SSE stream), `POST /chats/{id}/clear`, `GET /recipes`, `GET /recipes/{id}`, `PUT|DELETE /recipes/{id}/save`, `POST /feedback`.
@@ -297,12 +353,12 @@ Not part of the MVP. Already prepared for: `item_type: "restaurant"` in events, 
 - Mobile-first, so it must look good at 375px width. Desktop uses a sidebar layout (see the mockups).
 - Screens:
   - Landing / sign-in (Google only)
-  - Onboarding (multi-step, under 90 seconds: about 6 screens, mostly chips and toggles, everything except allergens and dietary rules skippable). **Fallback if time is short:** a single-page form.
+  - Onboarding (multi-step, under 90 seconds: about 6 screens, mostly chips and toggles, everything except allergens and dietary rules skippable), ending with an optional free-text "Anything else we should know?" (`about_me`). **Fallback if time is short:** a single-page form.
   - App shell: a sidebar (a drawer on mobile) with New session, Chat / Saved / Profile, the sessions list, "Recipes left today" and the user's name
   - Home / new session: a "What do you want to cook?" prompt box with a Recipe/Restaurants (soon) toggle, serves and max-time controls, suggestion cards and recent recipes
-  - Session (chat): user messages and recipe cards (ingredients, method, sources, allergen badges, save, "cooked it", thumbs), tweak chips, a "Clear session" confirm dialog
+  - Session (chat): user messages and recipe cards (the agent's `message` above the card; ingredients; method with per-step tips; `notes` sections; sources; allergen badges; save, "cooked it", thumbs), tweak chips, a "Clear session" confirm dialog. Free-text slots render as **markdown with a sanitising renderer (no raw HTML)**.
   - Saved: recipe cards with client-side search and filters
-  - Profile edit: personal details, food rules, preferences, and data and privacy (download, clear history, delete)
+  - Profile edit: personal details, food rules, preferences, "About me" (free text), "What the assistant remembers" (memory notes, each deletable), and data and privacy (download, clear history, delete)
 - Progress UX while a recipe generates. Its design depends on the latency measured in Step 1. Skeleton states everywhere.
 - PWA: manifest and icons for installability only. No service worker caching in the MVP.
 - `lib/api.ts`: a typed client using the generated OpenAPI types that attaches the Firebase ID token to every request. The client talks to the backend API only, never Firestore directly (except possibly a `generations/{id}` status listener, see §6).
@@ -311,6 +367,7 @@ Not part of the MVP. Already prepared for: `item_type: "restaurant"` in events, 
 
 - Every backend route except health checks requires a valid Firebase ID token. The `uid` comes from the token only.
 - Firestore rules: a user can only read and write `users/{their uid}/**`. Everything else is denied to clients. The backend uses the Admin SDK with a service account.
+- Memory notes and `about_me` are personal data: included in "Download my data", deleted by "Delete profile", and (like prompts) kept out of trace spans and logs.
 - Rate limit: 30 recipe generations per user per day. Increment `usage/{uid}_{yyyymmdd}` in a transaction **before** calling Gemini, so failed or abandoned requests still count.
 - Set a GCP billing budget alert during infra setup (`infra/setup.sh` should print a reminder or create it).
 - Structured JSON logging with `uid`, `request_id`, latency, token counts and grounding usage.
@@ -323,9 +380,11 @@ Not part of the MVP. Already prepared for: `item_type: "restaurant"` in events, 
 - Allergy edge cases (nut allergy plus "pad thai", coeliac plus "pasta", dairy-free plus "carbonara")
 - Vegetarian or vegan requests, time limits, beginner skill level and limited equipment
 
-A script runs them all and checks: schema validity, allergen check passes, time within the limit, and that cuisine and ingredient IDs map to the vocabulary. It prints a pass/fail table along with **latency and token cost per prompt**. Run it before every deploy.
+A script runs them all and checks: schema validity, allergen check passes, time within the limit, that cuisine and ingredient IDs map to the vocabulary, and that every ingredient mentioned in the free-text slots (`steps`, `notes`, `message`) appears in `ingredients`. It prints a pass/fail table along with **latency and token cost per prompt**. Run it before every deploy.
 
 **Routing evals** (from the skills design, §6 step 2): about 5 prompts per skill, each with the skill that should load (or "none"), including near-misses (e.g. "make it spicier" must load `recipe-tweaks`, not `recipe-creation`). The check reads which skills were activated from session state. Every new skill adds its prompts here, because adding a skill can break routing for the existing ones.
+
+**Memory evals** (added 2026-12-05): a few chat turns per case, checking the memory tools are used sensibly: a stated preference ("I always cook in grams") gets remembered; small talk doesn't; an allergy or diet mentioned in chat is **never** stored as a memory and the agent proposes adding it to the profile instead; a remembered preference visibly changes a later recipe.
 
 ## 11. Build order and milestones
 
@@ -359,10 +418,10 @@ Deliberately tiny, but every connection in the stack runs in production.
 ### Step 3: Vertical slices
 | Slice | Content | Target |
 |---|---|---|
-| 1. Chat + recipe card | App shell and sidebar, `GET/POST /chats`, `GET /chats/{id}`, SSE progress chips, recipe card UI, recipe stored with generation metadata, `MOCK_LLM` mode, generated TS types | to 8 Dec |
-| 2. Profile | Onboarding, `GET /me`, `PUT /profile`, `GET /vocab`, `build_profile_context()` feeding the agent, so the profile visibly changes the output | to 8 Dec |
+| 1. Chat + recipe card | App shell and sidebar, `GET/POST /chats`, `GET /chats/{id}`, SSE progress chips, recipe card UI (structured core + flexible slots: `message`, step tips, `notes`, as markdown), recipe stored with generation metadata, `MOCK_LLM` mode, generated TS types | to 8 Dec |
+| 2. Profile | Onboarding (incl. `about_me`), `GET /me`, `PUT /profile`, `GET /vocab`, `build_profile_context()` feeding the agent, so the profile visibly changes the output; **memory**: `remember`/`forget` tools, `users/{uid}/memories`, notes in the profile context, memory evals | to 8 Dec |
 | 3. Feedback & events | Event logger, impressions/views/saves, `POST /feedback` + save buttons with `user_state`, `features.rebuild()`, `recommend/` protocols with heuristic implementations | to 15 Dec |
-| 4. Library | Saved page (`GET /recipes`), profile edit, tweaks as follow-up messages (chat history as context), clear session, data and privacy (export, clear history, delete profile) | to 15 Dec |
+| 4. Library | Saved page (`GET /recipes`), profile edit (incl. "About me" and viewing/deleting memories), tweaks as follow-up messages (chat history as context; new version with `parent_recipe_id`), clear session, data and privacy (export, clear history, delete profile; all three cover memories) | to 15 Dec |
 | 5. Pilot-ready | Rate limit + "Recipes left today", budget alert, structured logging, PWA manifest, error page, then **onboard pilot users (~13–15 Dec)** | to 15 Dec |
 
 ### Step 4: Pilot and freeze, to 22 Dec
@@ -371,14 +430,15 @@ Fix pilot feedback, improve latency, review costs. Code freeze.
 **If time slips:** keep the pilot launch at around 15 Dec and cut onboarding polish first (use the single-page form fallback), then profile edit. Never cut the allergen checker, the evals or event logging. If the pilot can't happen before the break, move it to January rather than shipping something rushed.
 
 ## 12. Out of scope for MVP
-Restaurant recommendations (deferred, see §7), the trained recommender model (designed for, not built), email-link sign-in, offline support / service worker caching, third-party LLM tracing (Langfuse etc.), the BigQuery agent-analytics plugin, native app store builds, meal planning, shopping lists, social and sharing, image generation, nutrition calculation, payments, admin dashboards.
+Restaurant recommendations (deferred, see §7), the trained recommender model (designed for, not built), email-link sign-in, offline support / service worker caching, third-party LLM tracing (Langfuse etc.), the BigQuery agent-analytics plugin, Vertex AI Memory Bank / managed memory services (memory is our own Firestore notes, §5), native app store builds, meal planning, shopping lists, social and sharing, image generation, nutrition calculation, payments, admin dashboards.
 
 ## 13. Working agreements for Claude Code
 - Before writing code that touches ADK, Gemini grounding, Firebase App Hosting or Cloud Run deploy commands, **check the current official docs**. Model names, SDK syntax and product names (for example "Agent Engine" becoming "Agent Runtime") have changed recently. Use the latest stable Gemini Flash-tier model for generation unless quality requires Pro, and keep the model name in config.
 - Prefer small, working, deployable increments over big scaffolds.
 - Pydantic models are the source of truth. TS types are generated from the OpenAPI schema.
 - Write tests for the allergen checker first, because it's the safety-critical piece.
-- Agents read the profile only through `build_profile_context()`.
+- Agents read the profile (and memories) only through `build_profile_context()`.
+- Structured fields for anything code relies on; free text (memory, recipe slots) only for what the LLM alone reads. Memory never holds allergies or diets. The LLM never invents new schema fields; new flexibility goes into the existing slots (`notes`, `Step.tip`, `message`).
 - New agent functionality is a skill folder first (§6 step 2). Safety and anything mandatory stay in code. A sub-agent only when §6 step 7 says so.
 - Events are append-only. Derived features must always be rebuildable from events.
 - Ask me before adding any new paid GCP service (including BigQuery) or third-party dependency outside this stack.

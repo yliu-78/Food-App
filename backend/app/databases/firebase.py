@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 
 from google.cloud import firestore
 
+from backend.app.models.profile import UserProfile
+from backend.app.models.memory import MemoryEntry, MAX_MEMORIES
 from backend.app.models import Chat, ChatMessage, MessageContent, StoredRecipe
 
 
@@ -63,3 +65,37 @@ class ChatRepo:
     # --- recipes ---
     async def save_recipe(self, uid: str, recipe: StoredRecipe) -> None:
         await self._recipes(uid).document(recipe.id).set(recipe.model_dump(exclude={"id"}))
+
+class ProfileRepo:
+    def __init__(self, client: firestore.AsyncClient):
+        self.db = client
+
+    def _user(self, uid: str):
+        return self.db.collection("users").document(uid)
+
+    def _memories(self, uid: str):
+        return self._user(uid).collection("memories")
+
+    # --- profile (users/{uid}) ---
+    async def get_profile(self, uid: str) -> UserProfile | None:
+        snap = await self._user(uid).get()
+        return UserProfile.model_validate(snap.to_dict()) if snap.exists else None
+
+    # --- memories (users/{uid}/memories/{id}) ---
+    async def list_memories(self, uid: str) -> list[MemoryEntry]:
+        query = self._memories(uid).order_by("created_at").limit(MAX_MEMORIES)
+        return [MemoryEntry(id=d.id, **d.to_dict()) async for d in query.stream()]
+
+    async def add_memory(self, uid: str, memoryentry: MemoryEntry) -> MemoryEntry:
+        ...  # same pattern as ChatRepo.create_chat: uuid4().hex id, now, .set(model_dump(exclude={"id"}))
+        self._memories(uid).document(memoryentry.id).set(memoryentry.model_dump(exclude={"id"}))
+        return memoryentry
+
+    async def delete_memory(self, uid: str, memory_id: str) -> bool:
+        """False if it didn't exist, so `forget` can tell the model."""
+        ref = self._memories(uid).document(memory_id)
+        if not (await ref.get()).exists:
+            return False
+        await ref.delete()
+        return True
+

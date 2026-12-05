@@ -131,14 +131,14 @@ The handover `main.handle_message(uid, chat, body)` is an **ordinary method call
 | `routers/chats.py` | HTTP: paths, status codes, the stream. No Firestore, no ADK. |
 | `deps.py` | Getting shared objects; "does this chat exist?" → 404 |
 | `Main.handle_message` (`main.py`) | Orchestration: save → run the agent → convert the reply → save → yield events. Knows **nothing about HTTP**, so scripts, evals and tests can call it directly. |
-| `ChatRepo` (`firebase/db.py`) | Firestore paths and reads/writes, in terms of Pydantic models |
+| `ChatRepo` (`databases/firebase.py`) | Firestore paths and reads/writes, in terms of Pydantic models |
 | `agents/food_agent` | The LLM part |
 
 ## 7. Inside `handle_message`
 
 1. **Save the user's message**, then `yield MessageEvent`. Saving first means nothing is lost if the agent fails.
 2. **Build the prompt** from `body.text`, plus `body.servings` / `body.max_minutes` as extra lines.
-3. **Run the agent:** `reply, trace = await self.run_agent(uid, prompt, DEV_PROFILE)`. `run_agent` creates a one-request ADK session (profile in its state), loops over `runner.run_async(...)` while the agent calls the model, loads skills and searches, then reads the structured answer from `state["reply"]` and returns `(reply, trace)`. *It must return a tuple for this line to work.*
+3. **Run the agent:** `outputs = await self.run_agent(uid, prompt, DEV_PROFILE)`, then `outputs["reply"]` and `outputs["trace"]`. `run_agent` creates a one-request ADK session (profile in its state), loops over `runner.run_async(...)` while the agent calls the model, loads skills and searches, then reads the structured answer from `state["reply"]` and returns a dict `{"reply", "session", "trace"}`.
 4. **Convert** the `AgentReply` (only what the LLM decided) into `MessageContent` (what the API stores and shows): `to_message_content` adds ids, the chat id, generation metadata and (later) the allergen check result, which the LLM must never make up.
 5. **Save, then yield:** recipe document (if it's a recipe), assistant message, `touch_chat` (title + `updated_at` + recipe count), then `yield MessageEvent`, then `yield DoneEvent`. The client only ever sees what's already in Firestore, so a page refresh shows the same thing.
 6. **Errors** are logged in full on the server; the client gets a generic `ErrorEvent`, never internal details.

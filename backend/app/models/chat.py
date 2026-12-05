@@ -73,7 +73,7 @@ class ChatDetail(BaseModel):
 
 class SendMessageRequest(BaseModel):
     """Body of POST /chats/{id}/messages. The profile is never sent by the client;
-    the server loads it from Firestore.""".
+    the server loads it from Firestore."""
 
     text: str = Field(min_length=1, max_length=1000)
     mode: Literal["recipe"] = "recipe"  # the Recipe / Restaurants toggle; add "restaurants" later
@@ -85,7 +85,7 @@ class SendMessageRequest(BaseModel):
 # POST /chats/{id}/messages answers with a stream of these, one per SSE `data:` line:
 #   status(researching) → status(writing) → status(checking_allergens)
 #   → status(saving) → message → done
-# The status events drive the progress chips ("✓ Researched ideas" ..).
+# The status events drive the progress chips ("✓ Researched ideas" ..)
 
 Stage = Literal["researching", "writing", "checking_allergens", "saving"]
 

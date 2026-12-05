@@ -1,0 +1,19 @@
+# Installed packages (like backend/.venv): recreated by `pnpm install`
+/node_modules
+
+# Next.js build output (like __pycache__): recreated by `pnpm dev` / `pnpm build`
+/.next/
+/out/
+/build
+*.tsbuildinfo
+next-env.d.ts
+
+# Env files hold this machine's settings. .env.example is the committed template.
+.env*
+!.env.example
+
+# misc
+.DS_Store
+*.pem
+.pnpm-debug.log*
+/coverage

@@ -10,11 +10,13 @@ Scripts and evals can create their own `Main()` without starting the server.
 
 import json
 import logging
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from google.cloud import firestore
 
 
@@ -33,6 +35,7 @@ except:
 
 import google.adk  # noqa: E402  (after load_dotenv on purpose)
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService, InMemorySessionService, Session
 from google.genai import types
@@ -41,7 +44,7 @@ from backend.app.agents.food_agent.agent import AgentReply
 from backend.app.agents.food_agent.agent import root_agent as food_agent
 from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
-from backend.app.firebase.db import ChatRepo
+from backend.app.databases.firebase import ChatRepo
 
 from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
@@ -143,10 +146,12 @@ class Main:
 
     async def run_agent(
         self, uid: str, text: str, profile: str, request_id: str | None = None
-    ) -> tuple[AgentReply | None, AgentTrace]:
-        """Run food_agent on one user message. Returns the parsed reply (None if the
-        agent produced none) and the trace. Raises whatever the agent raised; the
-        trace is still recorded in that case."""
+    ) -> dict[str, Any]:
+        """Run food_agent on one user message. Returns a dict:
+            "reply":   AgentReply | None  (None if the agent produced none)
+            "session": Session            (the finished ADK session, for debugging)
+            "trace":   AgentTrace
+        Raises whatever the agent raised; the trace is still recorded in that case."""
         request_id = request_id or uuid.uuid4().hex
         await self.sessions.create_session(
             app_name=APP_NAME,
@@ -250,10 +255,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Food App API", lifespan=lifespan)
 
+# CORS: the browser only lets a page read responses from ANOTHER origin (scheme +
+# host + port) if that server says the page's origin is allowed. The frontend runs
+# on http://localhost:3000 locally (App Hosting URL in production) and this API on
+# :8000 / Cloud Run, so they are different origins. curl and /docs aren't affected
+# (curl isn't a browser; /docs is served from this same origin).
+# CORS_ORIGINS: comma-separated list; add the App Hosting URL when deploying.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 # Each router module groups the endpoints for one resource. include_router adds
 # them to the app, which is also what puts them in /openapi.json and /docs.
-# TODO Step 2: CORS middleware (the frontend runs on another origin) and
-# exception handlers that return ErrorResponse (see app/errors.py).
+# TODO: exception handlers that return ErrorResponse (see app/errors.py).
 for module in (me, profile, vocab, chats, recipes, feedback):
     app.include_router(module.router)
 

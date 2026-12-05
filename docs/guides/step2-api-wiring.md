@@ -57,18 +57,11 @@ Each layer only calls the one below it. That's why `scratch/try_main.py`, the ev
 
 ## Part A: fix two bugs first (10 min)
 
-### A1. `run_agent` returns a dict, but callers expect a tuple
-[backend/app/main.py:102](../../backend/app/main.py#L102) returns `{"reply": ..., "session": ..., "trace": ...}`, but the signature says `tuple[AgentReply | None, AgentTrace]` and [try_main.py](../../backend/scratch/try_main.py) does `reply, trace = await ...`. Unpacking a three-key dict into two names raises `ValueError: too many values to unpack`.
+### A1. `run_agent` returns a dict
+*Decided 2026-12-05: the dict stays.* `run_agent` returns `{"reply": AgentReply | None, "session": Session, "trace": AgentTrace}` (signature `-> dict[str, Any]`, keys listed in its docstring). Callers read it by key: `outputs = await self.run_agent(...)`, then `outputs["reply"]`, `outputs["trace"]`. Don't unpack it as `reply, trace = ...`: unpacking a dict gives its *keys*, and three keys into two names raises `ValueError: too many values to unpack`.
 
-**Change:** go back to returning the tuple:
-```python
-        reply = session.state.get("reply")  # written by output_key="reply"
-        return (AgentReply.model_validate(reply) if reply else None), trace
-```
-(If you still want the session while debugging, it's already inside the trace as `final_state` and `events`.)
-
-### A2. The `.env` path is relative again
-[backend/app/main.py:28](../../backend/app/main.py#L28) has `load_dotenv("backend\.env")`. That path is resolved from **whatever folder you started Python in**, so it breaks when you run `fastapi dev` from `backend/`. It's also an invalid string escape (`\.`). Line 27 is the robust version: restore it and delete line 28.
+### A2. The `.env` path (optional cleanup, nothing breaks)
+`main.py` loads the anchored path first and only falls back to `load_dotenv("backend\.env")` in an `except:`. The fallback never runs: `load_dotenv` returns `False` for a missing file rather than raising. So it's dead code plus a `SyntaxWarning` for `\.`. Deleting the `try/except` and keeping just this line is tidier:
 ```python
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 ```
@@ -337,7 +330,8 @@ DAILY_LIMIT = 30  # real counter in Slice 5
         if body.max_minutes:
             prompt += f"\n(Max {body.max_minutes} minutes total.)"
         try:
-            reply, trace = await self.run_agent(uid, prompt, DEV_PROFILE)
+            outputs = await self.run_agent(uid, prompt, DEV_PROFILE)
+            reply, trace = outputs["reply"], outputs["trace"]
         except Exception:
             logger.exception("agent failed")  # the trace was already recorded inside run_agent
             yield ErrorEvent(code="generation_failed", message="Something went wrong. Please try again.")
@@ -502,7 +496,7 @@ def current_user(authorization: str | None = Header(default=None)) -> str:
 
 ## Checklist
 
-- [ ] A1 `run_agent` returns a tuple
+- [x] A1 `run_agent` returns a dict (documented)
 - [ ] A2 `.env` path anchored to the file
 - [ ] B1 `scratch/try_firestore.py` writes and reads a document; seen in the console
 - [ ] B2 `app/db.py` `ChatRepo`

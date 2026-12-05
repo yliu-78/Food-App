@@ -1,0 +1,3 @@
+/* Loads Tailwind: a CSS library where you style elements with short class names
+   in the markup (e.g. className="p-4 rounded border") instead of writing CSS here. */
+@import "tailwindcss";
