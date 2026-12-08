@@ -18,7 +18,7 @@ runConfig:
 env:
   # The Cloud Run backend URL, from `gcloud run deploy` (Part B). No trailing slash.
   - variable: NEXT_PUBLIC_API_URL
-    value: TODO-paste-cloud-run-url
+    value: https://food-app-backend-277585231666.europe-west2.run.app
     availability: [BUILD, RUNTIME]
 
   - variable: NEXT_PUBLIC_FIREBASE_API_KEY

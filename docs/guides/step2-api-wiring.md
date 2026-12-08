@@ -4,6 +4,8 @@ A walkthrough for connecting `Main.run_agent()` to the HTTP endpoints, with Fire
 
 When you've finished, sending `POST /chats/{id}/messages` will run the agent, save both messages to Firestore and stream the reply back. That's the backend half of the Step 2 "walking skeleton".
 
+**Status: done (2026-12-05).** Parts A–D and F are built; Part E (tests) is deferred on purpose. Where the code ended up differs a little from this guide: `ChatRepo` is in `app/databases/firebase.py` (not `app/db.py`), and `DEV_AUTH` is read in `auth.py` (there's no `config.py` yet). Next: [step2c-deploy.md](step2c-deploy.md).
+
 ---
 
 ## Part 0: the mental model
@@ -497,17 +499,18 @@ def current_user(authorization: str | None = Header(default=None)) -> str:
 ## Checklist
 
 - [x] A1 `run_agent` returns a dict (documented)
-- [ ] A2 `.env` path anchored to the file
-- [ ] B1 `scratch/try_firestore.py` writes and reads a document; seen in the console
-- [ ] B2 `app/db.py` `ChatRepo`
-- [ ] B3 Firestore client + repo created in `lifespan`, repo passed to `Main`
-- [ ] C1 `app/deps.py`
-- [ ] C2 `POST /chats`, `GET /chats/{id}` implemented
-- [ ] C3 checked in `/docs` and the Firestore console
-- [ ] D2 `Main.handle_message` + `to_message_content`
-- [ ] D3 `send_message` streams
-- [ ] D4 checked with `curl -N`
-- [ ] E1/E2 tests pass with fakes (`cd backend; uv run pytest`)
-- [ ] Update `docs/progress.md`
-- [ ] (Later) F: Firebase console + real `auth.py`
-- [ ] Next: CORS + `ErrorResponse` handlers, then the Dockerfile + Cloud Run deploy (progress.md steps 8–9)
+- [x] A2 `.env` path anchored to the file
+- [x] B1 Firestore tried by hand; seen in the console
+- [x] B2 `ChatRepo` (in `app/databases/firebase.py`)
+- [x] B3 Firestore client + repo created in `lifespan`, repo passed to `Main`
+- [x] C1 `app/deps.py`
+- [x] C2 `POST /chats`, `GET /chats/{id}` implemented
+- [x] C3 checked in `/docs` and the Firestore console
+- [x] D2 `Main.handle_message` + `to_message_content`
+- [x] D3 `send_message` streams
+- [x] D4 checked with `curl -N`
+- [ ] E1/E2 tests pass with fakes (`cd backend; uv run pytest`): **deferred**, to be done in bulk later
+- [x] Update `docs/progress.md`
+- [x] F: Firebase console + real `auth.py` (2026-12-05/06; local Google sign-in works)
+- [x] CORS (2026-12-05). `ErrorResponse` exception handlers: still to do, not needed for Step 2
+- [ ] Next: deploy, in [step2c-deploy.md](step2c-deploy.md)

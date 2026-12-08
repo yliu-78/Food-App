@@ -7,13 +7,20 @@ The running record of work on this project, so any new Claude Code session (or I
 ---
 
 ## Current status
-- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); API wired (part B); frontend skeleton written; Google sign-in works locally (2026-12-06); local round trip confirmed (2026-12-06); **backend deployed to Cloud Run (2026-12-07)** at `https://food-app-backend-277585231666.europe-west2.run.app` (revision `00001`); next: rename `/healthz` → `/health`, then deploy guide Part C (frontend on App Hosting).
+- **Phase:** Steps 1 + 2 combined (see Next steps A–D). A (minimal agent) and B (API wiring) are done; **C (deploy) is half done**: the backend is live on Cloud Run, the frontend isn't deployed yet. Committed up to `69c01bc`.
+- **▶ Step 2: what's left** (guide: [guides/step2c-deploy.md](guides/step2c-deploy.md), its checklist is current):
+  1. **B4 follow-up** (user): rename `/healthz` → `/health` (Cloud Run reserves paths ending in `z`), fix the `auth.py` docstrings, update `test_api.py` + `api-contract.md`, redeploy.
+  2. **C1:** Cloud Run URL into `frontend/apphosting.yaml` (still `TODO-paste-cloud-run-url`); commit + push.
+  3. **C2:** create App Hosting backend `food-app-web` in the console (root `frontend`, branch `main`).
+  4. **C3:** hosted.app domain → Firebase authorized domains + `CORS_ORIGINS`; `gcloud run services update`.
+  5. **D:** phone test; check Firestore, logs, Cloud Trace (content redacted), Agent Platform dashboards. That closes Step 2.
+- **Backend on Cloud Run** (2026-12-07): `https://food-app-backend-277585231666.europe-west2.run.app`, revision `00002`, service account `food-app-backend@…`, env from `infra/cloudrun-env.yaml`. Checked: `/openapi.json` 200, `POST /chats` 401 (no `DEV_AUTH` in prod).
 - **Done:** Step 0 (mockups, models, stub routers, API contract, tests) committed in `89d7434`; `.gitignore`; `uv` working; `infra/setup.sh` run.
 - **Repo cleanup to do:** `__pycache__/*.pyc` were committed before the `.gitignore` existed (`git rm -r --cached` them); delete the stray `backend/__init__.py`; `scratch.py` (root) is a throwaway probe.
 - **Latest handover:** [handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md](handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md): read it first.
 - **Step 2 wiring done (2026-12-05)** ([guide](guides/step2-api-wiring.md), user-written): `ChatRepo` in `app/databases/firebase.py`, `deps.py`, `POST /chats`, `GET /chats/{id}`, streaming `send_message`; real `auth.py` + CORS (Claude). Firebase attached to `numeric-drummer-515122-g4`. Tests deferred (the user will do them in bulk; 3 `test_main.py` tests fail until `Main(repo)` is optional).
-- **Frontend skeleton (2026-12-05, written by Claude):** `frontend/` (Next.js 16.5, React 19, Tailwind 4, Firebase JS SDK 13, pnpm 12), explained in [learning/frontend-skeleton.md](learning/frontend-skeleton.md). Builds and serves; **not yet tried end to end** (the user needs to add the Firebase web config to `frontend/.env.local`).
-- **▶ ACTIVE: memory system (item 13b, Task 1), written by the user, Claude reviews/explains.** Guide (updated to the built architecture): [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) Task 1, which has ✅/🔧/⬜ per part.
+- **Frontend skeleton (2026-12-05, written by Claude):** `frontend/` (Next.js 16.5, React 19, Tailwind 4, Firebase JS SDK 13, pnpm 12), explained in [learning/frontend-skeleton.md](learning/frontend-skeleton.md). Works locally end to end with real Google sign-in (2026-12-06).
+- **Memory system (item 13b, Task 1; part D, paused while Step 2 is finished), written by the user, Claude reviews/explains.** Guide (updated to the built architecture): [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) Task 1, which has ✅/🔧/⬜ per part.
   - **Architecture as built:** one Firestore doc per note at `users/{uid}/memories/{id}` = `MemoryEntry` (`id, order_num, section, content, created_at, last_updated, source`) in `app/models/memory.py` (`MAX_MEMORIES = 100`). At read time, `MemoryOperations.build_memory_doc(entries, uid)` in `app/databases/memory/utils.py` groups entries into `MemorySection`s → one `MemoryDoc` (never stored), and `MemoryOperations.convert_to_markdown` (an `isinstance` strategy: entry → `- [id] content`, section → `## name` + entries by `order_num`, doc → sections or "No memory notes yet.") renders what the agent sees. `ProfileRepo` in `app/databases/firebase.py`: `get_profile`, `list_memories`, `add_memory(uid, MemoryEntry)` (the caller builds id/timestamps/`order_num`), `delete_memory` → bool. `about_me` is on `UserProfile` + `ProfileUpdate`. Smoke test: `scratch/memory_smoke.py` (run from the repo root with `uv run --project backend python -m backend.scratch.memory_smoke`).
   - **Bug to fix first:** `ProfileRepo.add_memory` doesn't `await` the `.set()`, so nothing is written (plus a stray `...` line). Then run the smoke test.
   - **Next, in order:** (1) `DataExport.memories` + `max_length` on `MemoryEntry.content`/`section`; (2) `app/profile_context.py` `build_profile_context(profile, entries, uid)` (pure; uses `MemoryOperations`) + unit tests; (3) `app/agents/memory/tools.py` `MemoryTools` (`remember(content, section, tool_context)` builds the `MemoryEntry`, `order_num` = count in its section; `forget(memory_id, tool_context)`; uid from `tool_context.user_id`); (4) `build_food_agent(memory_tools)` + `Main(repo, profiles=None, sessions=None)` + `load_profile_context()` in `handle_message` (replaces `DEV_PROFILE`) + `ProfileRepo` in `lifespan`; (5) `## Memory` rules in `prompts.py`; (6) 3 end-to-end checks (guide 1D).
@@ -39,9 +46,9 @@ The running record of work on this project, so any new Claude Code session (or I
 
 **C. Deploy (Step 2)**
 **Guide: [guides/step2c-deploy.md](guides/step2c-deploy.md)** (the user follows it; `frontend/apphosting.yaml` written by Claude).
-9. ~~Dockerfile + `gcloud run deploy`~~ done 2026-12-07 (B3/B4 pass). To do: rename `/healthz` → `/health` (Cloud Run reserves paths ending in `z`) and redeploy. Originally: Dockerfile + `gcloud run deploy` as the service account; env vars incl. `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`; Cloud Trace on.
-10. Bare Next.js: **code done** (`frontend/`), run locally first (two terminals), then deploy to Firebase App Hosting.
-11. Sign in on a phone, get a recipe from production.
+9. ~~Dockerfile + `gcloud run deploy`~~ done 2026-12-07 (guide A–B). Left: the `/health` rename (B4 follow-up).
+10. Bare Next.js: code done and ~~run locally~~ (2026-12-06). Left: deploy to Firebase App Hosting (guide C1–C3).
+11. Sign in on a phone, get a recipe from production (guide D). **Closes Step 2.**
 
 **D. Make the agent good (rest of Step 1). Must be done before pilot users (~18 Dec)**
 12. `app/vocab/` lists + `tests/test_vocab.py`; `tests/test_allergens.py` **first**, then `safety/allergens.py` (pure function → `AllergenCheck`). The user may write parts; review.
@@ -113,6 +120,10 @@ The user is a backend AI engineer learning fullstack (see "About me and how to w
 | 2026-11-27 | **Observability is Google-only:** Cloud Logging + Cloud Trace (ADK OTel, from Step 2). No Langfuse/third-party tracing | The user's choice: built on GCP, no new vendor or data processor. Message content kept out of spans (allergy data, deletability) |
 
 ## Log
+
+### 2026-12-08: Step 2 docs aligned
+- Ticked off what's done in the `step2-api-wiring.md` and `step2c-deploy.md` checklists (wiring: all but tests, deferred; deploy: A1–B4) and added status lines to both. Added the B4 follow-up (`/health` rename, with every file it touches) to the deploy guide, plus PowerShell notes (backtick line endings, `curl.exe`). The user redeployed once (revision `00002`).
+- progress.md: Step 2's remaining work is one list in Current status; HANDOFF §11 Step 2 has a status line.
 
 ### 2026-12-07: backend deployed to Cloud Run
 - Claude ran the B2 deploy at the user's request. Service URL: `https://food-app-backend-277585231666.europe-west2.run.app`. Checks: `/docs` and `/openapi.json` return 200; `POST /chats` returns 401 `{"detail":"unauthenticated"}` (so `DEV_AUTH`/`.env` didn't ship).

@@ -9,7 +9,7 @@ GOOGLE_CLOUD_LOCATION: global                      # same as backend/.env
 
 # Browser origins allowed to call the API. Comma-separated; the App Hosting URL is
 # added in Part C.
-CORS_ORIGINS: http://localhost:3000
+CORS_ORIGINS: https://food-app-web--numeric-drummer-515122-g4.europe-west4.hosted.app,http://localhost:3000
 
 # Observability (HANDOFF §2)
 ENABLE_CLOUD_TRACE: "true"

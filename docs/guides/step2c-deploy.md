@@ -6,7 +6,9 @@ This guide takes the app that works on your laptop and runs it on Google Cloud: 
 
 **Before you start:** the local round trip works (sign in → prompt → recipe, chat in Firestore). That's done.
 
-Commands are for **Git Bash**, run from the **repo root**, unless a step says otherwise. Checked against the official docs on 2026-12-06 (Cloud Run source deploys, the uv Docker guide, Firebase App Hosting, ADK Cloud Trace).
+**Status (2026-12-08):** Parts A and B are done. The backend is live at `https://food-app-backend-277585231666.europe-west2.run.app` (revision `00002`). Still to do: the B4 follow-up (rename `/healthz`), then Parts C and D. The checklist at the bottom is kept up to date.
+
+Commands are for **Git Bash**, run from the **repo root**, unless a step says otherwise. In PowerShell, multi-line commands need a backtick `` ` `` at each line end instead of `\` (B2 shows both), and `curl` must be typed `curl.exe`. In Windows PowerShell, `curl` is an alias for a different command, `Invoke-WebRequest`. Checked against the official docs on 2026-12-06 (Cloud Run source deploys, the uv Docker guide, Firebase App Hosting, ADK Cloud Trace).
 
 ---
 
@@ -44,7 +46,7 @@ The browser calls the backend directly, not through the App Hosting server. That
 |---|---|---|
 | **Container image** | A frozen snapshot of a small Linux machine: Python, your `.venv`, your code and the command to start it. Built from a recipe file called a **Dockerfile**. | A fully installed `.venv` plus the code plus the `uv run ...` command, zipped up so it runs identically anywhere. |
 | **Cloud Run** | Runs your container whenever HTTP requests arrive. It starts copies ("instances") under load and scales to zero when idle (no cost). Each deploy creates a new **revision**. | Someone else running `uvicorn` for you, on as many machines as needed. |
-| **Service account** | The identity the container runs as. Locally, Vertex and Firestore calls use **your** login (ADC). On Cloud Run they use `food-app-backend@…`, which `infra/setup.sh` created with only four roles. | A dedicated "robot user" instead of your own account. |
+| **Service account** | The identity the container runs as. Locally, Vertex and Firestore calls use **your** login (ADC). On Cloud Run they use `food-app-backend@…`, which `infra/setup.sh` created with only the roles it needs (five, after A4). | A dedicated "robot user" instead of your own account. |
 | **Firebase App Hosting** | Builds the Next.js app from your GitHub repo on every push to `main`, then runs it (on Cloud Run under the hood). | A CI job that runs `pnpm install && pnpm build && pnpm start` for you on each push. |
 
 ### Where config lives, local vs production
@@ -140,7 +142,7 @@ CMD exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8080}
 
 How this maps to what you do locally: steps 2–4 are `uv sync`, step 5 is having the code on disk, and step 7 is `uv run fastapi dev` (but `uvicorn` directly, without auto-reload).
 
-**Check (optional, needs Docker Desktop):** `docker build -t food-backend backend` and then `docker run -p 8080:8080 food-backend`. Without credentials it can't reach Vertex, but `curl localhost:8080/healthz` should return `{"status":"ok"}`. Skipping this is fine: Cloud Build builds the image in B3 anyway.
+**Check (optional, needs Docker Desktop):** `docker build -t food-backend backend` and then `docker run -p 8080:8080 food-backend`. Without credentials it can't reach Vertex, but `curl localhost:8080/health` (`/healthz` until you do the B4 follow-up) should return `{"status":"ok"}`. Skipping this is fine: Cloud Build builds the image in B3 anyway.
 
 ### A3. Cloud Trace: switch on ADK's trace export
 
@@ -306,6 +308,15 @@ Two Cloud Run gotchas, both answered by **Google's front end** (you get Google's
 - **`/healthz` returns 404 on Cloud Run.** Cloud Run reserves URL paths ending in `z`, so the request never reaches your container. Rename the route to `/health` in `main.py` (it still works locally either way).
 - **A POST with no body returns 411 Length Required.** Google's front end requires a `Content-Length` header, so send `-d '{}'`.
 
+**B4 follow-up: rename `/healthz` → `/health`** (you write this; it's 5 minutes):
+1. `backend/app/main.py`: the route path and the function name.
+2. `backend/app/auth.py`: the module docstring mentions `/healthz`. While you're in that file, fix the other docstring line that says Cloud Run sets `GOOGLE_CLOUD_PROJECT`. It doesn't; `infra/cloudrun-env.yaml` sets it (B1).
+3. `backend/tests/test_api.py`: the path list and `test_healthz`.
+4. `docs/api-contract.md`: the Auth bullet ("every endpoint except `GET /healthz`").
+5. `cd backend; uv run pytest` (the tests already failing in `test_main.py` are known and deferred), then redeploy with B2.
+
+**Check:** `curl.exe https://food-app-backend-277585231666.europe-west2.run.app/health` → `{"status":"ok"}`. From now on that's your one-line "is it up?" check.
+
 Then open `$URL/docs` in a browser. It's the same Swagger page as locally. Calls from there will return 401 because there's no token, which is correct.
 
 **Where to look when it misbehaves:**
@@ -361,13 +372,26 @@ Commit and push **everything** so far (Dockerfile, ignore files, `main.py`, `inf
    ```yaml
    CORS_ORIGINS: https://food-app-web--numeric-drummer-515122-g4.<region>.hosted.app,http://localhost:3000
    ```
-   Apply only the env change, without rebuilding the image:
-   ```bash
-   gcloud run services update food-app-backend \
-     --region europe-west2 --project numeric-drummer-515122-g4 \
+   Apply only the env change, without rebuilding the image. Run this in **PowerShell**, from the repo root (each line ends in a backtick, with nothing after it):
+   ```powershell
+   gcloud run services update food-app-backend `
+     --region europe-west2 `
+     --project numeric-drummer-515122-g4 `
      --env-vars-file infra/cloudrun-env.yaml
    ```
    This creates a new revision with the same image and new env vars, in about 30 seconds. (`gcloud run deploy` would also work, but it rebuilds.) Commit the file.
+3. **Check that the backend picked it up** (PowerShell):
+   ```powershell
+   # Which env vars is the live revision running with? Look for CORS_ORIGINS.
+   gcloud run services describe food-app-backend --region europe-west2 `
+     --format="yaml(spec.template.spec.containers[0].env)"
+
+   # Ask the backend what the browser will ask: "may this origin POST to you?"
+   $URL = "https://food-app-backend-277585231666.europe-west2.run.app"
+   $WEB = "https://food-app-web--numeric-drummer-515122-g4.europe-west4.hosted.app"   # your App Hosting URL
+   curl.exe -i -X OPTIONS -H "Origin: $WEB" -H "Access-Control-Request-Method: POST" "$URL/chats"
+   ```
+   The second command sends the browser's CORS "preflight" request by hand. You want `HTTP/1.1 200` and an `access-control-allow-origin:` header with your App Hosting URL. `400` with `Disallowed CORS origin` means the origin isn't in the list or doesn't match it exactly. (Type `curl.exe`, not `curl`: in Windows PowerShell, `curl` is an alias for `Invoke-WebRequest`.)
 
 **Check:** on the production site, sign in, then open DevTools → Network and send a prompt. The `messages` request goes to `…run.app` with status 200, and events arrive. If the Console tab says *blocked by CORS policy*, the origin in `CORS_ORIGINS` doesn't exactly match the address bar (`https`, no trailing slash, exact host).
 
@@ -408,13 +432,14 @@ Commit and push **everything** so far (Dockerfile, ignore files, `main.py`, `inf
 
 ## Checklist
 
-- [ ] A1 `backend/.gcloudignore` + `backend/.dockerignore` (exclude `.env`)
-- [ ] A2 `backend/Dockerfile`
-- [ ] A3 Cloud Trace setup in `lifespan`, behind `ENABLE_CLOUD_TRACE`; tests still pass
-- [ ] A4 `infra/setup.sh`: `cloudtrace` + `telemetry` APIs, `roles/telemetry.tracesWriter`; re-run
-- [ ] B1 `infra/cloudrun-env.yaml` (no `DEV_AUTH`); fix the `auth.py` docstring
-- [ ] B3 `gcloud run deploy` succeeds; Service URL noted
-- [ ] B4 `/healthz` → ok, `POST /chats` → 401
+- [x] A1 `backend/.gcloudignore` + `backend/.dockerignore` (exclude `.env`)
+- [x] A2 `backend/Dockerfile`
+- [x] A3 Cloud Trace setup in `lifespan`, behind `ENABLE_CLOUD_TRACE`
+- [x] A4 `infra/setup.sh`: `cloudtrace` + `telemetry` APIs, `roles/telemetry.tracesWriter`; re-run
+- [x] B1 `infra/cloudrun-env.yaml` (no `DEV_AUTH`)
+- [x] B3 `gcloud run deploy` succeeds (2026-12-07): `https://food-app-backend-277585231666.europe-west2.run.app`
+- [x] B4 `/openapi.json` → 200, `POST /chats -d '{}'` → 401
+- [ ] B4 follow-up: `/healthz` → `/health` (+ `auth.py` docstrings, `test_api.py`, `api-contract.md`); redeploy; `/health` → ok
 - [ ] C1 `NEXT_PUBLIC_API_URL` in `frontend/apphosting.yaml`; everything committed and pushed
 - [ ] C2 App Hosting backend `food-app-web` (root `frontend`, branch `main`); rollout succeeds
 - [ ] C3 hosted.app domain authorised in Firebase Auth; added to `CORS_ORIGINS`; service updated

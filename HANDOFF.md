@@ -414,7 +414,8 @@ Gets the benefit of designing frontend-first without building the frontend first
 5. **Write down the measured latency and cost per recipe.** These decide the progress UX in Slice 1.
 - Done when: "quick vegetarian dinner for 2 under 30 minutes" with a peanut-allergy profile returns a valid `Recipe`, and the evals pass.
 
-### Step 2: Walking skeleton, deployed, to 1 Dec
+### Step 2: Walking skeleton, deployed, to 1 Dec (slipped; in progress)
+*Status 2026-12-08:* backend live on Cloud Run; frontend deploy to App Hosting and the phone test remain. Guide: `docs/guides/step2c-deploy.md`.
 Deliberately tiny, but every connection in the stack runs in production.
 - Backend: FastAPI with the auth dependency, `POST /chats` and `POST /chats/{id}/messages` (non-streaming JSON is fine here; SSE comes in Slice 1), on Cloud Run, with ADK's OpenTelemetry export to Cloud Trace switched on (message content off). Afterwards, check whether a Cloud Run agent appears in the Agent Platform observability dashboards. Don't move to Agent Runtime just to get them.
 - Frontend: Next.js on Firebase App Hosting with Google sign-in, a text box, and the raw JSON response on screen.
