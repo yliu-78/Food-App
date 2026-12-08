@@ -1,0 +1,12 @@
+# Never ship local config or secrets
+.env
+.env.*
+!.env.example
+
+# Rebuilt inside the image / not needed at runtime
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+scratch/

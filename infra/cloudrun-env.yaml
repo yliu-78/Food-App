@@ -1,0 +1,18 @@
+# Env vars for the Cloud Run service. Passed with --env-vars-file, which REPLACES
+# the full set on every deploy, so this file is the single source of truth.
+# NEVER add DEV_AUTH here.
+
+# Vertex AI (same as backend/.env)
+GOOGLE_GENAI_USE_VERTEXAI: "True"
+GOOGLE_CLOUD_PROJECT: numeric-drummer-515122-g4   # Cloud Run does NOT set this for you
+GOOGLE_CLOUD_LOCATION: global                      # same as backend/.env
+
+# Browser origins allowed to call the API. Comma-separated; the App Hosting URL is
+# added in Part C.
+CORS_ORIGINS: http://localhost:3000
+
+# Observability (HANDOFF §2)
+ENABLE_CLOUD_TRACE: "true"
+ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS: "false"
+OTEL_SERVICE_NAME: food-app-backend
+

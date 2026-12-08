@@ -24,7 +24,7 @@ The profile and the behaviour data behind it are the core asset. The long-term g
 
 ## 2. Constraints
 
-- **Deadline:** deployed with real pilot users by **~22 Dec 2026**, then a code freeze (I'm away 28 Dec–5 Jan). A few pilot users are already signed up. The schedule is **fluid**: the timeline in §11 is the target, not a hard commitment.
+- **Deadline:** deployed with real pilot users by **~18 Dec 2026**, then a code freeze (I'm away on holiday from 18 Dec; *changed 2026-12-06*, was ~22 Dec with time away 28 Dec–5 Jan). A few pilot users are already signed up. The schedule is **fluid**: the timeline in §11 is the target, not a hard commitment.
 - **Solo developer, spare time only** (assume about 12 hours a week). I'm an AI engineer, strong in Python, new to frontend and deployment (see "About me" above).
 - **Everything runs on Google Cloud Platform**, using Google's SDKs for the agents (ADK + Gemini).
 - **Web first.** Build a mobile-first, installable PWA. A native app (Expo/Capacitor wrapper) may come later and must be able to reuse the backend unchanged, so keep a clean API boundary.
@@ -176,20 +176,25 @@ Free-text knowledge about the user, for the LLM only. Two sources:
 - **Memory notes** (`users/{uid}/memories/{id}`): short notes the **agent** saves during chat through `remember` / `forget` tools ("prefers grams over cups", "has a wok, no oven", "found the last curry too salty").
 
 ```python
-class Memory(BaseModel):
+class MemoryEntry(BaseModel):          # one note = one doc at users/{uid}/memories/{id} (field names as implemented 2026-12-05)
     id: str
-    section: str                       # wiki-style heading, e.g. "Kitchen & equipment" (added 2026-12-05)
-    text: str                          # one fact per note, a sentence or two
-    source: Literal["agent", "user"]   # who wrote it
+    order_num: int                     # position within its section, set by the writer
+    section: str                       # wiki-style heading, e.g. "Kitchen & equipment"
+    content: str                       # one fact per note, a sentence or two
     created_at: datetime
-    updated_at: datetime
+    last_updated: datetime
+    source: Literal["agent", "user"]   # who wrote it
+
+# Built at read time only, never stored: entries grouped by section, then one doc per user.
+class MemorySection(BaseModel):  id: str; section: str; entries: list[MemoryEntry]
+class MemoryDoc(BaseModel):      id: str; sections: list[MemorySection]   # id = uid
 ```
 Rules:
 - **One note per fact, never one blob the LLM rewrites.** Adding a note never touches the others, so nothing is silently lost or distorted, and the user can see and delete each one.
-- **Sections, wiki-style** *(added 2026-12-05)*: each note has a `section`. There's a seed list ("Tastes", "Kitchen & equipment", "Household", "Formatting", "Past recipes"), and the agent may start a new section when none fits. The prompt always shows the existing section names so the agent reuses them instead of creating near-duplicates. Sections exist only as a field on notes (no section documents), so there's still nothing for the LLM to rewrite. `build_profile_context()` groups the notes by section and renders them as markdown (`## Section` + bullets with note ids). Storage is structured; the presentation is markdown.
+- **Sections, wiki-style** *(added 2026-12-05)*: each note has a `section`. There's a seed list ("Tastes", "Kitchen & equipment", "Household", "Formatting", "Past recipes"), and the agent may start a new section when none fits. The prompt always shows the existing section names so the agent reuses them instead of creating near-duplicates. Sections exist only as a field on notes (no section documents), so there's still nothing for the LLM to rewrite. `build_profile_context()` groups the notes by section and renders them as markdown (`## Section` + bullets with note ids), via `MemoryOperations.build_memory_doc` / `convert_to_markdown` in `app/databases/memory/utils.py`. Storage is structured; the presentation is markdown.
 - **Memory never holds hard constraints.** If an allergy or diet comes up in chat, the agent proposes adding it to `hard` (which the user confirms; exact UI decided in Slice 2) and never stores it only as a note, because the allergen checker only enforces structured fields.
 - **Visible and deletable:** the profile page lists the notes ("What the assistant remembers"); they're included in "Download my data" and removed by "Delete profile".
-- Small enough to go whole into the prompt via `build_profile_context()`: no vector search. Cap the count (about 50) and revisit if it grows.
+- Small enough to go whole into the prompt via `build_profile_context()`: no vector search. Cap the count (`MAX_MEMORIES`, currently 100) and revisit if it grows.
 - Not chosen for the MVP: ADK memory services / **Vertex AI Memory Bank** (managed extraction). A new paid service, data outside `users/{uid}` (harder deletion), built around Agent Runtime. Revisit later; ask first.
 
 ### Event (layer 2)
@@ -289,7 +294,7 @@ class Recipe(BaseModel):
 2. *Changed 2026-11-30:* **a thin core, with every capability as a skill**, so new functionality is added as a folder rather than by editing the agent. (This replaces "core recipe-writing rules go in the main instruction".)
    - **Core instruction** (`prompts.py`): only what's true for every feature: who the agent is, that the profile is always given and hard constraints are never broken, when to ask a question instead of acting, and "pick the skill that fits; if none does, answer briefly in text". No recipe content. The profile is added by the instruction function on every call (never a skill).
    - **Skills** (`skills/<name>/SKILL.md`): one per **user intent**, not per workflow step. "Research" and "read preferences" are steps *inside* `recipe-creation`, not skills. Each has a description saying when to use it *and when not to*, the procedure in the body, rarely needed detail in `references/` (read on demand), and the tools it unlocks in `adk_additional_tools`. MVP skills: `recipe-creation`, `recipe-tweaks`.
-   - **Tool pool** (`tools.py`): passed to `SkillToolset(additional_tools=...)`. Skills unlock tools by name, so a tool is only visible once its skill is loaded. Google Search stays always-on because most skills use it. *Added 2026-12-05:* the memory tools `remember(text, section)` / `forget(memory_id)` are also **always-on** (on the agent, not in the pool), because any conversation can reveal a preference. They write to `users/{uid}/memories` (§5); `forget` can only touch the caller's own notes (uid comes from the request, never from the model). The core instruction says what's worth remembering, and that allergies and diets are never stored as memories.
+   - **Tool pool** (`tools.py`): passed to `SkillToolset(additional_tools=...)`. Skills unlock tools by name, so a tool is only visible once its skill is loaded. Google Search stays always-on because most skills use it. *Added 2026-12-05:* the memory tools `remember(content, section)` / `forget(memory_id)` are also **always-on** (on the agent, not in the pool), because any conversation can reveal a preference. They write to `users/{uid}/memories` (§5); `forget` can only touch the caller's own notes (uid comes from the request, never from the model). The core instruction says what's worth remembering, and that allergies and diets are never stored as memories.
    - **Discovery:** `SkillDiscoveryMode.EAGER`, so the skill catalog is in the prompt and there's no `list_skills` round trip.
    - **Adding a feature:** (1) a skill folder; (2) its tools in `tools.py`, if new; (3) a new reply type in the `models/chat.py` union plus a frontend card, if it returns a new kind of output; (4) a post-check in `Main` (`main.py`), if it needs code-level validation; (5) routing evals (§10). Only (1) and (5) are always needed.
    - **Rules that keep it safe to extend:** post-checks are keyed on the **reply kind**, not the skill (the allergen check runs on every `RecipeContent`, whichever skill made it); a test checks that every `adk_additional_tools` name exists in the tool pool, because a wrong name is skipped **silently**; anything that must always happen lives in code, never in a skill.
@@ -422,12 +427,18 @@ Deliberately tiny, but every connection in the stack runs in production.
 | 2. Profile | Onboarding (incl. `about_me`), `GET /me`, `PUT /profile`, `GET /vocab`, `build_profile_context()` feeding the agent, so the profile visibly changes the output; **memory**: `remember`/`forget` tools, `users/{uid}/memories`, notes in the profile context, memory evals | to 8 Dec |
 | 3. Feedback & events | Event logger, impressions/views/saves, `POST /feedback` + save buttons with `user_state`, `features.rebuild()`, `recommend/` protocols with heuristic implementations | to 15 Dec |
 | 4. Library | Saved page (`GET /recipes`), profile edit (incl. "About me" and viewing/deleting memories), tweaks as follow-up messages (chat history as context; new version with `parent_recipe_id`), clear session, data and privacy (export, clear history, delete profile; all three cover memories) | to 15 Dec |
-| 5. Pilot-ready | Rate limit + "Recipes left today", budget alert, structured logging, PWA manifest, error page, then **onboard pilot users (~13–15 Dec)** | to 15 Dec |
+| 5. Pilot-ready | Rate limit + "Recipes left today", budget alert, structured logging, PWA manifest, error page, then **onboard pilot users (by ~18 Dec)** | to 18 Dec |
 
-### Step 4: Pilot and freeze, to 22 Dec
-Fix pilot feedback, improve latency, review costs. Code freeze.
+### Step 4: Pilot and freeze, from 18 Dec
+*Changed 2026-12-06:* the pilot starts as I leave on holiday, so there's no fix window before the break. Code freeze from launch; only critical fixes while away. Fixing pilot feedback, improving latency and reviewing costs move to after the holiday.
 
-**If time slips:** keep the pilot launch at around 15 Dec and cut onboarding polish first (use the single-page form fallback), then profile edit. Never cut the allergen checker, the evals or event logging. If the pilot can't happen before the break, move it to January rather than shipping something rushed.
+**If time slips:** keep the pilot launch at around 18 Dec and cut onboarding polish first (use the single-page form fallback), then profile edit. Never cut the allergen checker, the evals or event logging. If the pilot can't happen before the break, move it to January rather than shipping something rushed.
+
+### After the pilot (low priority): Gemini Enterprise Agent Platform integration
+*Added 2026-12-06.* Goal: the agent registered in **Agent Registry** with its own **Agent Identity**, Agent Platform **monitoring**, and **Agent Gateway / Model Armor** protections. Not before the pilot. Details and sources: `docs/progress.md` → Later.
+- **Monitoring** is already started: Step 2 exports ADK traces to Cloud Trace, which the Agent Platform views read. Step 2 checks whether a Cloud Run agent appears in the dashboards.
+- **Registry + identity** on Cloud Run is `gcloud beta run deploy … --functional-type=agent --identity-type=agent-identity` (Preview as of Dec 2026). Before doing it: both flags are permanent once set; the new agent principal doesn't inherit the service account's roles (re-grant them first, deploy with `--no-traffic`); the principal is org-scoped, so the project likely needs a Google Cloud organisation; the flag registers the whole service, so it fits best once the agent runs as its own service (e.g. A2A, the §6 step 7 extension path).
+- **Agent Gateway + Model Armor** become worthwhile when the agent gets MCP tools or talks to other agents. New paid services: ask first (§13).
 
 ## 12. Out of scope for MVP
 Restaurant recommendations (deferred, see §7), the trained recommender model (designed for, not built), email-link sign-in, offline support / service worker caching, third-party LLM tracing (Langfuse etc.), the BigQuery agent-analytics plugin, Vertex AI Memory Bank / managed memory services (memory is our own Firestore notes, §5), native app store builds, meal planning, shopping lists, social and sharing, image generation, nutrition calculation, payments, admin dashboards.

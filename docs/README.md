@@ -5,14 +5,20 @@
 | `progress.md` | **Project state**: what's done, decisions, next steps, session log. Loaded every session via `CLAUDE.md`. |
 | `api-contract.md` | **The API contract**: conventions, behaviour notes, screen → field mapping. (The Pydantic models are the source of truth.) |
 | `guides/` | **Work**: step-by-step build guides to follow, one per chunk of work. Each ends with a checklist. |
+| `handovers/` | **Session handovers**: one dated note per big session (what changed, what's verified, exact next steps, gotchas). The newest is linked from `progress.md`. |
 | `learning/` | **Learning**: explainers and cheat sheets for my own reference, kept after the work is done. |
 
 ## guides/
 - [step2-api-wiring.md](guides/step2-api-wiring.md): connecting the agent to the API with Firestore (Step 2, parts A–F).
+- [step2c-deploy.md](guides/step2c-deploy.md): deploying the walking skeleton: backend on Cloud Run (Dockerfile, ignore files, env vars, Cloud Trace), frontend on Firebase App Hosting, connecting them (CORS, authorized domains), the phone test. Progress items 9–11.
 - [step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md): the memory layer (`about_me`, memory notes, `remember`/`forget` tools, `build_profile_context`) and the flexible recipe (`Step`, `notes`, `message`, code-generated markdown). Progress item 13b.
+
+## handovers/
+- [2026-12-05-step2-wiring-and-frontend-skeleton.md](handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md): Step 2 wiring done, real auth + CORS, the Next.js frontend skeleton, and how to run it.
 
 ## learning/
 - [frontend-skeleton.md](learning/frontend-skeleton.md): the `frontend/` code from zero (React, Next.js, Node, HTTP/REST, sign-in tokens, SSE, CORS), how to run it locally and how to debug it in the browser.
 - [fastapi-request-flow.md](learning/fastapi-request-flow.md): how FastAPI starts, what `/docs` is, how a request's parameters get filled, the `send_message` → `handle_message` → agent flow, SSE streaming, and debugging.
+- [tracing-and-cloud-trace.md](learning/tracing-and-cloud-trace.md): OpenTelemetry vocabulary (span, trace, provider, exporter), what ADK already traces, what the Cloud Trace setup in the deploy guide does, viewing traces in the console, trying it locally, debugging.
 - [uv-cheatsheet.md](learning/uv-cheatsheet.md): `uv` commands, the files it manages, gotchas.
 - [gcp-setup-cheatsheet.md](learning/gcp-setup-cheatsheet.md): how the Google Cloud setup was done, and the commands for checking it.

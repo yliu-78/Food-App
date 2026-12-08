@@ -4,18 +4,18 @@ from backend.app.models.memory import MemoryEntry, MemorySection, MemoryDoc
 class MemoryOperations:
 
     @staticmethod
-    def aggregate_to_section(memory_entries: list[MemoryEntry]) -> MemorySection:
+    def aggregate_to_section(memory_entries: list[MemoryEntry], section_id: str) -> MemorySection:
         """
         Aggregates a list of MemoryEntry objects into a single MemorySection.
         """
         if not memory_entries:
             raise ValueError("The list of memory entries is empty.")
 
-        section_id = memory_entries[0].section
+        subset_memories = [entry for entry in memory_entries if entry.section == section_id]
         return MemorySection(
             id=section_id,
             section=section_id,
-            entries=memory_entries
+            entries=subset_memories
         )
 
     @staticmethod
@@ -31,6 +31,26 @@ class MemoryOperations:
             id=doc_id,
             sections=memory_sections
         )
+
+    @staticmethod
+    def build_memory_doc(memory_entries: list[MemoryEntry], doc_id: str) -> MemoryDoc:
+        """
+        Groups a flat list of MemoryEntry objects (as read from Firestore) by section
+        and wraps the resulting MemorySections in one MemoryDoc.
+
+        - Sections appear in the order their first entry appears in the list.
+        - A section with a single entry becomes a MemorySection holding just that entry.
+        - No entries gives an empty MemoryDoc (a new user has no notes yet; not an error).
+
+        doc_id: pass the uid, since there is one memory doc per user.
+        """
+        # dict keeps insertion order, so this lists each section name once, in first-seen order
+        section_ids = list(dict.fromkeys(entry.section for entry in memory_entries))
+        sections = [
+            MemoryOperations.aggregate_to_section(memory_entries, section_id)
+            for section_id in section_ids
+        ]
+        return MemoryDoc(id=doc_id, sections=sections)
 
     @staticmethod
     def convert_to_markdown(entry: MemoryEntry | MemorySection | MemoryDoc) -> str:

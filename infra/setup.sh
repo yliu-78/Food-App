@@ -39,6 +39,8 @@ gcloud services enable \
   secretmanager.googleapis.com \
   firebase.googleapis.com \
   iam.googleapis.com \
+  cloudtrace.googleapis.com \
+  telemetry.googleapis.com \
   --project="${PROJECT_ID}"
 #   aiplatform       Vertex AI: calls to Gemini
 #   run              Cloud Run: runs the backend container
@@ -85,6 +87,7 @@ ROLES=(
   roles/datastore.user                # read/write Firestore
   roles/secretmanager.secretAccessor  # read secret values (not create/delete)
   roles/logging.logWriter             # write logs to Cloud Logging
+  roles/telemetry.tracesWriter        # write traces to Cloud Trace
 )
 for ROLE in "${ROLES[@]}"; do
   echo "    ${ROLE}"

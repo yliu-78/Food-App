@@ -198,7 +198,7 @@ For requests with an `Authorization` header or a JSON body, the browser first se
    **Check:** `pnpm -v` should print `12.x`. If it says "not recognized", restart VS Code again (same `PATH` reason as step 2).
 
 5. **Firebase console** (project `numeric-drummer-515122-g4`):
-   - Build → Authentication → Get started → Sign-in method → **Google** → Enable → Save.
+   - Authentication → Get started → Sign-in method → **Google** → Enable → Save. The console menu has been reorganised and there may be no "Build" group: open `https://console.firebase.google.com/project/numeric-drummer-515122-g4/authentication` directly (console URLs are `/project/<id>/<product>`), or use **All products** / the search box. Make sure you're signed in as the Google account that owns the project.
    - ⚙ Project settings → General → Your apps → **Add app → Web (`</>`)** → any nickname, no hosting → Register. It shows a `firebaseConfig` with `apiKey`, `authDomain`, `projectId`, `appId`, … (you can find it again later on the same page).
    - Authentication → Settings → Authorized domains: `localhost` should already be listed.
 6. **Config:** create `frontend/.env.local` from the template, then paste in `apiKey` and `appId` from the console (the other values are already filled in):
@@ -255,6 +255,7 @@ Stop either server with **Ctrl+C** in its terminal.
 | "running scripts is disabled on this system" | PowerShell policy (setup step 3); or use `npm.cmd` |
 | "Firebase config missing" on the page | `.env.local` missing or incomplete (setup step 6); restart `pnpm dev` after editing it |
 | `Firebase: Error (auth/invalid-api-key)` | `apiKey` in `.env.local` wrong (typo, quotes, extra space). Restart `pnpm dev` after editing it |
+| `auth/configuration-not-found` | Authentication was never switched on for the project ("Get started" not clicked, setup step 5). Check from a terminal: `curl -X POST "https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=<apiKey>" -H "Content-Type: application/json" -d '{"providerId":"google.com","continueUri":"http://localhost:3000"}'` returns `CONFIGURATION_NOT_FOUND` until it is, then an `authUri` |
 | `auth/operation-not-allowed` | Google provider not enabled in the Firebase console |
 | `auth/unauthorized-domain` | The page's host isn't in Authentication → Authorized domains |
 | Popup closes and nothing happens | Popup blocked by the browser; allow popups for localhost |

@@ -2,16 +2,24 @@
 
 The running record of work on this project, so any new Claude Code session (or I) can pick up where the last one left off. HANDOFF.md is the **spec**; this file is the **state**.
 
-**How to use it (for Claude):** read "Current status" and "Next steps" before starting work. At the end of each piece of work, add a dated entry at the top of the Log (newest first), update "Current status" and "Next steps", and add any decision to the Decisions table. Keep entries short: what changed, where, and anything surprising.
+**How to use it (for Claude):** read "Current status" and "Next steps" before starting work, plus the latest note in `docs/handovers/` (linked in Current status). At the end of each piece of work, add a dated entry at the top of the Log (newest first), update "Current status" and "Next steps", and add any decision to the Decisions table. Keep entries short: what changed, where, and anything surprising.
 
 ---
 
 ## Current status
-- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); API wired (part B); frontend skeleton written and builds; next: the user runs it locally, then deploy (part C).
+- **Phase:** Steps 1 + 2 combined (see Next steps A–D). Step 1.1 (infra + Vertex access) is done; `food_agent` + `Main` work end to end locally (A3–A4); API wired (part B); frontend skeleton written; Google sign-in works locally (2026-12-06); local round trip confirmed (2026-12-06); **backend deployed to Cloud Run (2026-12-07)** at `https://food-app-backend-277585231666.europe-west2.run.app` (revision `00001`); next: rename `/healthz` → `/health`, then deploy guide Part C (frontend on App Hosting).
 - **Done:** Step 0 (mockups, models, stub routers, API contract, tests) committed in `89d7434`; `.gitignore`; `uv` working; `infra/setup.sh` run.
 - **Repo cleanup to do:** `__pycache__/*.pyc` were committed before the `.gitignore` existed (`git rm -r --cached` them); delete the stray `backend/__init__.py`; `scratch.py` (root) is a throwaway probe.
-- **In progress:** Step 2 wiring ([guide](guides/step2-api-wiring.md)), written by the user. As of 2026-12-04: parts B–C done (`app/firebase/db.py` `ChatRepo`, Firestore client in `lifespan`, `app/deps.py`, real `POST /chats` + `GET /chats/{id}`); D2/D3 (`Main.handle_message`, streaming `send_message`) written; the user fixed the bug hit in D4 (2026-12-04). Parts A–D done (2026-12-05); Firebase attached to `numeric-drummer-515122-g4`. Tests deferred (the user will do them in bulk later; 3 `test_main.py` tests fail until `Main(repo)` is optional).
-- **Frontend skeleton (2026-12-05, written by Claude at the user's request):** `frontend/` (Next.js 16.5, React 19, Tailwind 4, Firebase JS SDK 13, pnpm), explained in [learning/frontend-skeleton.md](learning/frontend-skeleton.md). `pnpm build` passes; not yet run against the real backend (needs the user's Firebase web config in `frontend/.env.local`).
+- **Latest handover:** [handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md](handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md): read it first.
+- **Step 2 wiring done (2026-12-05)** ([guide](guides/step2-api-wiring.md), user-written): `ChatRepo` in `app/databases/firebase.py`, `deps.py`, `POST /chats`, `GET /chats/{id}`, streaming `send_message`; real `auth.py` + CORS (Claude). Firebase attached to `numeric-drummer-515122-g4`. Tests deferred (the user will do them in bulk; 3 `test_main.py` tests fail until `Main(repo)` is optional).
+- **Frontend skeleton (2026-12-05, written by Claude):** `frontend/` (Next.js 16.5, React 19, Tailwind 4, Firebase JS SDK 13, pnpm 12), explained in [learning/frontend-skeleton.md](learning/frontend-skeleton.md). Builds and serves; **not yet tried end to end** (the user needs to add the Firebase web config to `frontend/.env.local`).
+- **▶ ACTIVE: memory system (item 13b, Task 1), written by the user, Claude reviews/explains.** Guide (updated to the built architecture): [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) Task 1, which has ✅/🔧/⬜ per part.
+  - **Architecture as built:** one Firestore doc per note at `users/{uid}/memories/{id}` = `MemoryEntry` (`id, order_num, section, content, created_at, last_updated, source`) in `app/models/memory.py` (`MAX_MEMORIES = 100`). At read time, `MemoryOperations.build_memory_doc(entries, uid)` in `app/databases/memory/utils.py` groups entries into `MemorySection`s → one `MemoryDoc` (never stored), and `MemoryOperations.convert_to_markdown` (an `isinstance` strategy: entry → `- [id] content`, section → `## name` + entries by `order_num`, doc → sections or "No memory notes yet.") renders what the agent sees. `ProfileRepo` in `app/databases/firebase.py`: `get_profile`, `list_memories`, `add_memory(uid, MemoryEntry)` (the caller builds id/timestamps/`order_num`), `delete_memory` → bool. `about_me` is on `UserProfile` + `ProfileUpdate`. Smoke test: `scratch/memory_smoke.py` (run from the repo root with `uv run --project backend python -m backend.scratch.memory_smoke`).
+  - **Bug to fix first:** `ProfileRepo.add_memory` doesn't `await` the `.set()`, so nothing is written (plus a stray `...` line). Then run the smoke test.
+  - **Next, in order:** (1) `DataExport.memories` + `max_length` on `MemoryEntry.content`/`section`; (2) `app/profile_context.py` `build_profile_context(profile, entries, uid)` (pure; uses `MemoryOperations`) + unit tests; (3) `app/agents/memory/tools.py` `MemoryTools` (`remember(content, section, tool_context)` builds the `MemoryEntry`, `order_num` = count in its section; `forget(memory_id, tool_context)`; uid from `tool_context.user_id`); (4) `build_food_agent(memory_tools)` + `Main(repo, profiles=None, sessions=None)` + `load_profile_context()` in `handle_message` (replaces `DEV_PROFILE`) + `ProfileRepo` in `lifespan`; (5) `## Memory` rules in `prompts.py`; (6) 3 end-to-end checks (guide 1D).
+  - **Deferred:** `routers/memories.py` is an unregistered placeholder (copied chat imports, `tags=["chats"]`); real `/profile/memories` routes are Slice 2. The agent path needs no router.
+  - **Minor:** `aggregate_to_doc` is unused (raises on empty input, uses the first section's id); `aggregate_to_section` is inconsistent on empty input vs. no match; the smoke test stores "Allergic to peanuts" as a note (swap it for a non-allergy fact).
+  - Task 2 (flexible recipe) not started.
 - **Not started:** `config.py`, vocab lists, `safety/`, evals.
 
 ## Next steps
@@ -24,20 +32,21 @@ The running record of work on this project, so any new Claude Code session (or I
 4. ~~Runner~~ `Main` in `app/main.py` done 2026-11-30: `run_agent(uid, text, profile) -> {"reply", "session", "trace"}`; one instance on `app.state.main`. Still to do: save traces to Firestore once `db.py` exists (`record_trace` only logs the summary for now).
 
 **B. Wire the backend (Step 2).** Step-by-step guide: [docs/guides/step2-api-wiring.md](guides/step2-api-wiring.md). The user is doing it and Claude reviews.
-5. ~~Real `auth.py`~~ done 2026-12-05 (`verify_id_token`, `DEV_AUTH` fallback). Firebase attached to the project; **the user still enables the Google provider + registers the web app** (steps in learning/frontend-skeleton.md §8).
-6. Minimal `db.py` (chats + messages in Firestore; the database already exists from `setup.sh`).
-7. Real `POST /chats` + `POST /chats/{id}/messages` (non-streaming JSON).
+5. ~~Real `auth.py`~~ done 2026-12-05 (`verify_id_token`, `DEV_AUTH` fallback). ~~Google provider + web app~~ done 2026-12-06; sign-in works locally.
+6. ~~Minimal `db.py`~~ done (`app/databases/firebase.py` `ChatRepo`).
+7. ~~Real `POST /chats` + `POST /chats/{id}/messages`~~ done (streaming SSE).
 8. ~~CORS~~ done 2026-12-05 (`CORS_ORIGINS`). Still to do: `ErrorResponse` exception handlers in `main.py`.
 
 **C. Deploy (Step 2)**
-9. Dockerfile + `gcloud run deploy` as the service account; env vars incl. `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`; Cloud Trace on.
+**Guide: [guides/step2c-deploy.md](guides/step2c-deploy.md)** (the user follows it; `frontend/apphosting.yaml` written by Claude).
+9. ~~Dockerfile + `gcloud run deploy`~~ done 2026-12-07 (B3/B4 pass). To do: rename `/healthz` → `/health` (Cloud Run reserves paths ending in `z`) and redeploy. Originally: Dockerfile + `gcloud run deploy` as the service account; env vars incl. `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`; Cloud Trace on.
 10. Bare Next.js: **code done** (`frontend/`), run locally first (two terminals), then deploy to Firebase App Hosting.
 11. Sign in on a phone, get a recipe from production.
 
-**D. Make the agent good (rest of Step 1). Must be done before pilot users (~13 Dec)**
+**D. Make the agent good (rest of Step 1). Must be done before pilot users (~18 Dec)**
 12. `app/vocab/` lists + `tests/test_vocab.py`; `tests/test_allergens.py` **first**, then `safety/allergens.py` (pure function → `AllergenCheck`). The user may write parts; review.
 13. `profile_context.py` (takes a `UserProfile` for now), wired into the agent. Include `about_me` and memory notes (HANDOFF §5 "Memory").
-13b. **Flexible recipe + memory (decided 2026-12-05, HANDOFF §5, §6).** Model changes, cheapest now (no pilot data): `Step` + `RecipeNote` + `notes` on `Recipe`, `message` on `RecipeReply`/`RecipeContent`, `parent_recipe_id` on `StoredRecipe`, markdown in `TextContent`; update the `recipe.py` docstring ("no free-form markdown" is no longer true) and `recipe-creation/SKILL.md`. Then `about_me` on `UserProfile`, `models/memory.py`, `remember`/`forget` tools + `MemoryRepo` (Slice 2), allergen checker scanning free text (with item 12), memory + free-text-ingredient evals (with item 14). Guide: [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) (written 2026-12-05; the user is following it).
+13b. **Flexible recipe + memory (decided 2026-12-05, HANDOFF §5, §6).** Model changes, cheapest now (no pilot data): `Step` + `RecipeNote` + `notes` on `Recipe`, `message` on `RecipeReply`/`RecipeContent`, `parent_recipe_id` on `StoredRecipe`, markdown in `TextContent`; update the `recipe.py` docstring ("no free-form markdown" is no longer true) and `recipe-creation/SKILL.md`. Then `about_me` on `UserProfile`, `models/memory.py`, `remember`/`forget` tools + `MemoryRepo` (Slice 2), allergen checker scanning free text (with item 12), memory + free-text-ingredient evals (with item 14). Guide: [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md) (written 2026-12-05; Task 1 updated to the user's built architecture). **Memory status: see the ▶ ACTIVE block in Current status.**
 14. `evals/` + runner; write the measured latency and cost per recipe here.
 
 ### Later
@@ -45,6 +54,10 @@ The running record of work on this project, so any new Claude Code session (or I
 2. The user will list possible future retention features (streaks, notifications, digests…). Before the pilot, check each against the data model for anything that must be **recorded now** (e.g. timestamps, a profile timezone). Ask before adding paid or third-party services.
 3. The user removes the email/password parts from mockup 1 (Google sign-in only).
 4. Router walkthrough using `chats.py` as the worked example (the "how to read a route" guide at its top), when the user wants it.
+5. **Agent Platform integration (after the pilot, low priority; decided 2026-12-06, in HANDOFF §11 "After the pilot").** Researched 2026-12-06:
+   - **Monitoring:** the Step 2 Cloud Trace setup (deploy guide A3) is the foundation; whether the Agent Platform dashboards show a Cloud Run agent is checked in guide part D.
+   - **Agent Registry + Agent Identity on Cloud Run:** `gcloud beta run deploy … --functional-type=agent --identity-type=agent-identity` auto-registers the service ([docs](https://docs.cloud.google.com/run/docs/ai/agent-platform-features)). **Preview**; both flags **can't be changed or unset** once set; the service gets a new principal (`principal://agents.global.org-<ORG_ID>.system.id.goog/…`) that does **not** inherit the service account's roles (re-grant Vertex/Firestore/Trace first, deploy with `--no-traffic`); needs `agentregistry` + `apphub` APIs and Agent Registry set up; the principal format implies the project must be in an **organization** (check `gcloud projects get-ancestors`). Region support for europe-west2 undocumented. A non-A2A agent is registered with name + type only, and the flag applies to the whole service (our REST API too), so it fits better once the agent is its own service (e.g. A2A), which is the §6 step 7 extension path.
+   - **Agent Gateway + Model Armor:** govern an agent's calls to tools/other agents (MCP, A2A) and screen for prompt injection and data leakage. Little to govern today (one agent, Google Search only); revisit when tools/MCP arrive. New paid services: ask first (HANDOFF §13).
 
 ## Teaching notes (where the user's understanding is)
 The user is a backend AI engineer learning fullstack (see "About me and how to work with me" in CLAUDE.md). As of 2026-11-21 they understand:
@@ -66,6 +79,8 @@ The user is a backend AI engineer learning fullstack (see "About me and how to w
 |---|---|---|
 | 2026-11-21 | Google sign-in only (the mockup's email/password is out of scope) | Less to build; matches HANDOFF |
 | 2026-11-21 | **Chat sessions** replace "single prompt + regenerate"; a tweak is the next message | The user's choice, from the user flow + mockups |
+| 2026-12-06 | Agent Platform integration (Registry, Agent Identity, dashboards, Gateway/Model Armor) after the pilot, low priority | Cloud Run support is Preview and one-way, needs IAM re-grants and likely an organisation; little to govern with one agent and no MCP tools |
+| 2026-12-06 | Pilot launch moved to ~18 Dec; code freeze from launch, feedback fixes after the holiday | ~13 Dec was too tight; the user is away from 18 Dec |
 | 2026-11-21 | Restaurants deferred, but extensible via `mode`, a `kind` union and `ItemType` | MVP scope; mockups show "SOON" |
 | 2026-11-21 | Data and privacy: export, clear activity history, delete profile | GDPR, real UK pilot users; in the mockups |
 | 2026-11-21 | "Clear session" empties a chat (messages + unsaved recipes); it doesn't delete the chat | Matches the mockup confirm dialog |
@@ -93,9 +108,23 @@ The user is a backend AI engineer learning fullstack (see "About me and how to w
 | 2026-12-05 | Claude writes the frontend code; the user learns it afterwards from `docs/learning/` explainers (not step-by-step guides) | The user's choice: behind schedule, frontend is all new; backend stays user-written |
 | 2026-12-05 | Auth: real `verify_id_token` always for requests with a token; `DEV_AUTH=true` (local `.env` only, never Cloud Run) makes token-less requests `dev-user`. CORS origins from `CORS_ORIGINS` (default `http://localhost:3000`) | `/docs` + curl keep working locally; the frontend always uses real auth |
 | 2026-12-05 | `Main.run_agent` returns a dict `{"reply", "session", "trace"}`, not a tuple | The user's choice: the session is handy while debugging |
+| 2026-12-05 | **Custom memory on Firestore** (not Memory Bank / Mem0 / Letta etc.): one `MemoryEntry` doc per note with a `section`; grouped into `MemorySection`/`MemoryDoc` and rendered to markdown only at read time. `MAX_MEMORIES = 100` | Pilot-scale notes fit whole in the prompt; no new paid/third-party service; easy export/deletion; nothing for the LLM to rewrite |
+| 2026-12-05 | `ProfileRepo.add_memory` takes a full `MemoryEntry`; the caller (the tool, or a route later) builds id, timestamps and `order_num` | The user's design: the repo only stores |
 | 2026-11-27 | **Observability is Google-only:** Cloud Logging + Cloud Trace (ADK OTel, from Step 2). No Langfuse/third-party tracing | The user's choice: built on GCP, no new vendor or data processor. Message content kept out of spans (allergy data, deletability) |
 
 ## Log
+
+### 2026-12-07: backend deployed to Cloud Run
+- Claude ran the B2 deploy at the user's request. Service URL: `https://food-app-backend-277585231666.europe-west2.run.app`. Checks: `/docs` and `/openapi.json` return 200; `POST /chats` returns 401 `{"detail":"unauthenticated"}` (so `DEV_AUTH`/`.env` didn't ship).
+- **Blocker found and fixed: Norton Antivirus HTTPS scanning.** gcloud failed with `CERTIFICATE_VERIFY_FAILED` (plus a misleading "run gcloud auth login"). Norton re-signs TLS with its own root; Windows trusts it, but gcloud's bundled Python doesn't. Fix: `%USERPROFILE%\.gcloud-ca\ca-bundle.pem` = gcloud's certifi bundle + the Norton root, set as `core/custom_ca_certs_file`. Other Python tools (uv, pip, `requests`) may hit the same issue.
+- Two Cloud Run gotchas added to the guide (B3/B4): `/healthz` is answered with 404 by Google's front end (paths ending in `z` are reserved), so the route should become `/health`; a POST with no body gets 411 (send `-d '{}'`). Also a note on bash `\` vs PowerShell backtick continuation.
+
+### 2026-12-06: Firebase Auth enabled, local sign-in works
+- Sign-in failed with `auth/configuration-not-found`: the Firebase web config was right, but Authentication had never been initialised for the project. Confirmed by calling the Identity Toolkit REST API directly with the web API key (`CONFIGURATION_NOT_FOUND`). Fixed in the console; the console menu no longer has a "Build" group, so the doc now gives the direct URL. Troubleshooting row added to [learning/frontend-skeleton.md](learning/frontend-skeleton.md) §9.
+- Google sign-in works locally. Step 2 is **not** closed: the local prompt → recipe check and all of part C (deploy) remain.
+- The user confirmed the local round trip (sign in → prompt → recipe) works.
+- Wrote [guides/step2c-deploy.md](guides/step2c-deploy.md) (part C, checked against current docs) and `frontend/apphosting.yaml` (values from `.env.local`; `NEXT_PUBLIC_API_URL` is a placeholder until the backend is deployed). Found while writing: Cloud Run does **not** set `GOOGLE_CLOUD_PROJECT` (the `auth.py` docstring is wrong), so it goes in `infra/cloudrun-env.yaml`; `backend/` has no ignore file, so without `.gcloudignore`/`.dockerignore` `backend/.env` (`DEV_AUTH=true`) would ship in the image. ADK's GCP exporter sends via OTLP to `telemetry.googleapis.com` (needs that API + `roles/telemetry.tracesWriter`); the exporter package comes in only via `fastapi[standard]`.
+- **Pilot moved to ~18 Dec** (was ~13–15 Dec): the user goes on holiday from 18 Dec. HANDOFF §2 and §11 updated; Step 4's feedback-fix window moves to after the holiday.
 
 ### 2026-12-05: frontend skeleton + real auth + CORS
 - Backend: `auth.py` verifies Firebase ID tokens (lazy `firebase_admin` init; `DEV_AUTH` fallback added to `backend/.env`); `CORSMiddleware` in `main.py`. Checked with TestClient: no header → dev-user / 401 depending on `DEV_AUTH`, bad token → 401, preflight from :3000 allowed, other origins refused.
@@ -105,6 +134,12 @@ The user is a backend AI engineer learning fullstack (see "About me and how to w
 
 ### 2026-12-05: Step 2 wiring reviewed; Firebase attached
 - Parts A–D of the step 2 guide done; `run_agent`'s dict return is now documented (signature, guide A1/D2, learning doc). Firebase was attached to the existing GCP project (first attempt created a separate project, named after the ID; deleted). Next: auth (F2), CORS, then the frontend skeleton.
+
+### 2026-12-05: memory system started (user-written); guide + HANDOFF synced to it
+- The user built `MemoryEntry`/`MemorySection`/`MemoryDoc` (`models/memory.py`), `ProfileRepo` (`databases/firebase.py`), `scratch/memory_smoke.py`, and `MemoryOperations` (`databases/memory/utils.py`). Claude wrote `convert_to_markdown` (an `isinstance` strategy) and `build_memory_doc` (group by section) on request, and recreated `utils.py` after it was accidentally deleted.
+- Rewrote guide Task 1 around this architecture (`add_memory` takes a full entry, so the tool builds it, including `order_num`); updated HANDOFF §5 (field names, `MAX_MEMORIES` 100, grouping/rendering location) and §6 (`remember(content, section)`).
+- Explained: routers are only for browser → backend calls. The agent's memory path is in-process; `/profile/memories` routes come with the profile page (Slice 2).
+- Found: `add_memory` doesn't await `.set()`.
 
 ### 2026-12-05: memory notes get wiki-style sections
 - Compared pre-built memory systems (ADK in-memory, Vertex AI Memory Bank, Mem0, LangMem, Letta, Zep) with a custom one; the user chose custom on Firestore. Each note gains a `section` field (seed list + agent-created sections); `build_profile_context()` groups by section and renders markdown. Updated HANDOFF §5 (Memory) + §6 (`remember(text, section)`) and the step2b guide.

@@ -246,6 +246,15 @@ async def lifespan(app: FastAPI):
     # Note that "app" will be available as part of the request object.
     client = firestore.AsyncClient()
     app.state.repo = ChatRepo(client)
+
+    # Cloud Trace: export ADK's spans to Google Cloud. Off locally; on in production
+    # via ENABLE_CLOUD_TRACE in infra/cloudrun-env.yaml. Message content in spans is
+    # controlled separately by ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS (false in prod).
+    if os.environ.get("ENABLE_CLOUD_TRACE", "").lower() == "true":
+        from google.adk.telemetry import google_cloud
+        from google.adk.telemetry.setup import maybe_set_otel_providers
+        maybe_set_otel_providers([google_cloud.get_gcp_exporters(enable_cloud_tracing=True)])
+
     app.state.main = Main(repo=app.state.repo)
     yield
     # Runs once at shutdown.
@@ -274,8 +283,7 @@ app.add_middleware(
 for module in (me, profile, vocab, chats, recipes, feedback):
     app.include_router(module.router)
 
-
-@app.get("/healthz", tags=["ops"])
+@app.get("/health", tags=["ops"])
 def healthz() -> dict[str, str]:
     """Cloud Run health check. The only route that needs no auth."""
     return {"status": "ok"}
