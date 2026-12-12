@@ -141,3 +141,29 @@ gcloud <group> --help                      # e.g. gcloud run deploy --help
 gcloud cheat-sheet                         # built-in quick reference
 ```
 Add `--format=json` (or `yaml`, or `table(field,...)`) to any command to get machine-readable output, and `--project=<id>` in any script.
+
+---
+
+## Norton antivirus vs Google's Python clients (`CERTIFICATE_VERIFY_FAILED`)
+
+**What happens.** Norton intercepts HTTPS so it can scan it, and re-signs the traffic with its own root certificate. Windows trusts that root. Most Python tools don't, because they bring their **own** list of trusted certificates (a "CA bundle"). Each kind of connection reads its list from a different place, so the fix is one bundle file (`%USERPROFILE%\.gcloud-ca\ca-bundle.pem` = the certifi list + Norton's root, built on 7 Dec) and one setting per kind of connection:
+
+| Who connects | Used for | Setting that points it at the bundle |
+|---|---|---|
+| gcloud CLI | `gcloud run deploy` etc. | `gcloud config set core/custom_ca_certs_file <bundle>` (done 7 Dec) |
+| `requests` (in `google-auth`) | swapping your ADC login for an access token at `oauth2.googleapis.com` | `REQUESTS_CA_BUNDLE` |
+| gRPC | Firestore reads and writes | `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` |
+| `httpx` / Python's `ssl` | google-genai (Gemini), other HTTP clients | `SSL_CERT_FILE` |
+
+**What you see.** `SSL_ERROR_SSL … CERTIFICATE_VERIFY_FAILED` log lines with growing gaps between them (gRPC retries forever, so a script **hangs** rather than crashing), or a `503 Getting metadata from plugin failed … oauth2.googleapis.com` error.
+
+**Fix (once, as Windows user environment variables).** Then restart VS Code and any terminals, because programs only read environment variables when they start:
+```powershell
+$b = "$env:USERPROFILE\.gcloud-ca\ca-bundle.pem"
+setx REQUESTS_CA_BUNDLE $b
+setx GRPC_DEFAULT_SSL_ROOTS_FILE_PATH $b
+setx SSL_CERT_FILE $b
+```
+**Only on this laptop.** Cloud Run has no Norton, so none of this goes into `cloudrun-env.yaml` or the Dockerfile. If Norton regenerates its root, rebuild the bundle (deploy guide B4). To undo, delete the three variables in Windows "Edit environment variables for your account".
+
+**Debugging tip.** Wrap the first call in `asyncio.wait_for(..., 20)`. The time limit turns an endless retry into a traceback that names the host that failed.

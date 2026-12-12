@@ -88,7 +88,7 @@ class ProfileRepo:
 
     async def add_memory(self, uid: str, memoryentry: MemoryEntry) -> MemoryEntry:
         ...  # same pattern as ChatRepo.create_chat: uuid4().hex id, now, .set(model_dump(exclude={"id"}))
-        self._memories(uid).document(memoryentry.id).set(memoryentry.model_dump(exclude={"id"}))
+        await self._memories(uid).document(memoryentry.id).set(memoryentry.model_dump(exclude={"id"}))
         return memoryentry
 
     async def delete_memory(self, uid: str, memory_id: str) -> bool:

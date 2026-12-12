@@ -40,6 +40,7 @@ class AgentReply(BaseModel):
 def instruction(ctx: ReadonlyContext) -> str:
     # ADK calls this before EVERY model call. The profile is always included;
     # the model never chooses whether to see it.
+    # The string from build_profile_context(), put in state by Main.run_agent.
     profile = ctx.state.get("user_profile", "No profile given.")
     return f"{SYSTEM_PROMPT}\n\nUSER PROFILE:\n{profile}"
 
@@ -51,7 +52,11 @@ def skill_dirs() -> list[Path]:
     return sorted(p for p in SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file())
 
 
-def build_food_agent() -> LlmAgent:
+def build_food_agent(memory_tools: list | None = None) -> LlmAgent:
+    """memory_tools: MemoryTools(profile_repo).as_tools(). An argument (not built here)
+    because the tools need a Firestore client, which only exists once the server has
+    started (Main builds the agent in lifespan). Without it (adk web, tests, scripts)
+    the agent simply has no memory tools."""
     skills = [load_skill_from_dir(p) for p in skill_dirs()]
     return LlmAgent(
         name="food_agent",
@@ -64,6 +69,9 @@ def build_food_agent() -> LlmAgent:
                 additional_tools=TOOL_POOL,             # unlocked per skill via adk_additional_tools
                 discovery_mode=SkillDiscoveryMode.EAGER,  # skill catalog in the prompt, no list_skills call
             ),
+            # Always-on, NOT in TOOL_POOL (HANDOFF §6): pool tools only appear after a
+            # skill loads, and "I always cook in grams" can come up in small talk.
+            *(memory_tools or []),
         ],
         output_schema=AgentReply,
         output_key="reply",                     # also stores the result in session.state["reply"]

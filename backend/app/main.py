@@ -8,6 +8,7 @@ imports the routers, so a router importing this file would be a circular import.
 Scripts and evals can create their own `Main()` without starting the server.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -41,10 +42,13 @@ from google.adk.sessions import BaseSessionService, InMemorySessionService, Sess
 from google.genai import types
 
 from backend.app.agents.food_agent.agent import AgentReply
+from backend.app.agents.food_agent.agent import build_food_agent
 from backend.app.agents.food_agent.agent import root_agent as food_agent
+from backend.app.agents.memory.tools import MemoryTools
+from backend.app.profile_context import build_profile_context
 from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
-from backend.app.databases.firebase import ChatRepo
+from backend.app.databases.firebase import ChatRepo, ProfileRepo
 
 from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
@@ -55,7 +59,7 @@ from backend.app.models import (AllergenCheck, ChatMessage, DoneEvent, ErrorEven
 logger = logging.getLogger("food_app.agent")
 
 APP_NAME = "food_app"
-DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # until profile_context.py (part D)
+DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # used only when Main has no ProfileRepo
 PIPELINE_VERSION = "food_agent_v0"
 DAILY_LIMIT = 30  # real counter in Slice 5
 
@@ -67,12 +71,19 @@ class Main:
     Firestore (chats/messages) is the source of truth for conversation history.
     """
 
-    def __init__(self, repo: ChatRepo, sessions: BaseSessionService | None = None):
+    def __init__(self, repo: ChatRepo | None = None, profiles: ProfileRepo | None = None,
+                 sessions: BaseSessionService | None = None):
+        # Both repos are optional so tests and scripts can build a Main without
+        # Firestore (run_agent and build_trace don't need them; handle_message does).
         self.repo = repo
+        self.profiles = profiles
         # One shared in-memory store; each request deletes its own session, so it
         # doesn't grow. Pass another service in tests if needed.
         self.sessions = sessions or InMemorySessionService()
-        self.food_agent = food_agent
+        # With a ProfileRepo: a fresh agent with the always-on memory tools, bound to
+        # that repo. Without one: the plain module-level agent (no memory tools).
+        self.food_agent = (build_food_agent(MemoryTools(profiles).as_tools())
+                           if profiles else food_agent)
         # A Runner is reusable across requests: build it once.
         self.food_agent_runner = Runner(
             app_name=APP_NAME, agent=self.food_agent, session_service=self.sessions
@@ -93,7 +104,8 @@ class Main:
         if body.max_minutes:
             prompt += f"\n(Max {body.max_minutes} minutes total.)"
         try:
-            outputs = await self.run_agent(uid, prompt, DEV_PROFILE)
+            profile = await self.load_profile_context(uid)
+            outputs = await self.run_agent(uid, prompt, profile)
             reply = outputs["reply"]
             trace = outputs["trace"]
         except Exception:
@@ -121,6 +133,15 @@ class Main:
         yield MessageEvent(message=assistant_msg)
         yield DoneEvent(latency_ms=int((time.monotonic() - started) * 1000),
                         usage_remaining=DAILY_LIMIT)
+
+    async def load_profile_context(self, uid: str) -> str:
+        """Profile + memory notes -> the text the agent sees. Built ONCE per request:
+        a note saved during this request shows up in the prompt from the next message."""
+        if self.profiles is None:
+            return DEV_PROFILE
+        profile, entries = await asyncio.gather(  # two independent reads, in parallel
+            self.profiles.get_profile(uid), self.profiles.list_memories(uid))
+        return build_profile_context(profile, entries, uid)
 
     def to_message_content(self, reply: AgentReply, chat_id: str, prompt: str,
                            trace: AgentTrace) -> MessageContent:
@@ -246,6 +267,7 @@ async def lifespan(app: FastAPI):
     # Note that "app" will be available as part of the request object.
     client = firestore.AsyncClient()
     app.state.repo = ChatRepo(client)
+    app.state.profiles = ProfileRepo(client)
 
     # Cloud Trace: export ADK's spans to Google Cloud. Off locally; on in production
     # via ENABLE_CLOUD_TRACE in infra/cloudrun-env.yaml. Message content in spans is
@@ -255,7 +277,7 @@ async def lifespan(app: FastAPI):
         from google.adk.telemetry.setup import maybe_set_otel_providers
         maybe_set_otel_providers([google_cloud.get_gcp_exporters(enable_cloud_tracing=True)])
 
-    app.state.main = Main(repo=app.state.repo)
+    app.state.main = Main(repo=app.state.repo, profiles=app.state.profiles)
     yield
     # Runs once at shutdown.
     await app.state.main.close()

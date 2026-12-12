@@ -6,7 +6,11 @@ from pydantic import BaseModel, Field
 
 # TODO: Keep this for now - more optimal to change to character limit on overall memory doc but smth vital rn.
 # TODO: Put this into centralised config file 
-MAX_MEMORIES = 100 
+MAX_MEMORIES = 100
+
+# Suggested headings, shown in the prompt so the agent reuses them instead of
+# inventing near-duplicates ("Equipment" next to "Kitchen & equipment").
+SEED_SECTIONS = ["Tastes", "Kitchen & equipment", "Household", "Formatting", "Past recipes"]
 
 class MemoryEntry(BaseModel):
     """

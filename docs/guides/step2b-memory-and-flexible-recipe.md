@@ -63,9 +63,9 @@ models/memory.py                MemoryEntry (one note = one Firestore doc)
                                 MemorySection (entries grouped under one heading)  ┐ built at READ time only,
                                 MemoryDoc (all sections for one user)              ┘ never stored
 databases/firebase.py           ProfileRepo: get_profile, list_memories, add_memory, delete_memory
-databases/memory/utils.py       MemoryOperations: build_memory_doc (group) + convert_to_markdown (render)
+agents/memory/utils.py          MemoryOperations: build_memory_doc (group) + convert_to_markdown (render)
 profile_context.py  ⬜          build_profile_context(profile, entries, uid) -> str  (profile fields + memory markdown)
-agents/memory/tools.py  ⬜      MemoryTools: remember / forget (build MemoryEntry, call ProfileRepo)
+agents/memory/tools.py  ✅      MemoryTools: remember / forget / update_memory (written by Claude 2026-12-11, TDD; tests in tests/unit/agents/test_memory_tools.py)
 ```
 Storage is structured (one `MemoryEntry` document per note under `users/{uid}/memories/{id}`). The agent sees markdown. `MemorySection` and `MemoryDoc` only exist in memory between reading and rendering, so adding a note never rewrites anything.
 
@@ -103,7 +103,7 @@ Storage is structured (one `MemoryEntry` document per note under `users/{uid}/me
 
 ---
 
-## Part 1B: `ProfileRepo` 🔧
+## Part 1B: `ProfileRepo` ✅ (await fixed and smoke test passing, 2026-12-08)
 
 [databases/firebase.py](../../backend/app/databases/firebase.py) `ProfileRepo` has `get_profile`, `list_memories` (ordered by `created_at`, limited to `MAX_MEMORIES`), `add_memory(uid, memoryentry)` and `delete_memory`. Design choice: **`add_memory` takes a complete `MemoryEntry`**, so the *caller* creates the id, timestamps and `order_num` (the tool in 1D, or a route later). The repo only stores what it's given.
 
@@ -113,15 +113,15 @@ Storage is structured (one `MemoryEntry` document per note under `users/{uid}/me
         await self._memories(uid).document(memoryentry.id).set(memoryentry.model_dump(exclude={"id"}))
         return memoryentry
 ```
-**Check:** from the repo root run `uv run --project backend python -m backend.scratch.memory_smoke` ([memory_smoke.py](../../backend/scratch/memory_smoke.py)). It should print `found 3/3`, then `True / False / False` for the deletes. To look at the documents, comment out the cleanup block and open `users/smoke-test-user/memories` in the Firestore console.
+**Check:** from the repo root run `uv run --project backend python -m backend.scratch.memory_smoke` (on this laptop, if it hangs with `CERTIFICATE_VERIFY_FAILED`, see the Norton section of [gcp-setup-cheatsheet.md](../learning/gcp-setup-cheatsheet.md)) ([memory_smoke.py](../../backend/scratch/memory_smoke.py)). It should print `found 3/3`, then `True / False / False` for the deletes. To look at the documents, comment out the cleanup block and open `users/smoke-test-user/memories` in the Firestore console.
 
 Small thing: the smoke test stores "Allergic to peanuts." as a note. That's fine for testing the repo, but it models the one thing memory must never hold. Swap it for something like "Prefers spicy food" so the example doesn't get copied into evals.
 
 ---
 
-## Part 1C: aggregation + markdown ✅, `build_profile_context()` ⬜
+## Part 1C: aggregation + markdown ✅, `build_profile_context()` ✅ (2026-12-11)
 
-### Done: `MemoryOperations` in [databases/memory/utils.py](../../backend/app/databases/memory/utils.py)
+### Done: `MemoryOperations` in [agents/memory/utils.py](../../backend/app/agents/memory/utils.py)
 - `build_memory_doc(entries, doc_id)` takes the flat list from `list_memories` and groups it by `section`, in first-seen order. Each group goes through `aggregate_to_section`, and the result is wrapped in a `MemoryDoc`. A single-entry section is just a `MemorySection` with one entry. An empty list gives an empty doc (a new user has no notes, which isn't an error). Pass the **uid** as `doc_id`.
 - `convert_to_markdown(obj)` picks a strategy with `isinstance`:
   - entry → `- [id] content`
@@ -134,9 +134,9 @@ Small thing: the smoke test stores "Allergic to peanuts." as a note. That's fine
   - `aggregate_to_doc` is unused. It also raises on an empty list and takes the doc id from the first section. Delete it, or give it a `doc_id` parameter.
   - `aggregate_to_section` raises on an empty list but returns an empty section when no entry matches. Pick one behaviour.
 
-Location note: `utils.py` sits under `databases/`, but nothing in it touches Firestore. It's pure functions over models. That's fine. If it grows, `app/memory/` or `profile_context.py` would be a more natural home. Just make sure it never starts importing the Firestore client, so it stays testable without a database.
+Location note: `utils.py` moved to `agents/memory/` on 2026-12-08, next to where `tools.py` will go. It's pure functions over models: keep it free of Firestore imports so it stays testable without a database.
 
-### To do: `backend/app/profile_context.py`
+### Done: `backend/app/profile_context.py`
 A **pure function** (no Firestore, no ADK) that builds the whole profile text the agent sees. It's the easiest thing in the app to unit-test, and the one place to look when you ask "what exactly did the model see?".
 ```python
 def build_profile_context(profile: UserProfile | None, entries: list[MemoryEntry], uid: str) -> str:
@@ -175,7 +175,7 @@ Design notes:
 
 ---
 
-## Part 1D: the memory tools ⬜
+## Part 1D: the memory tools ✅ (1D1–1D4 done 2026-12-11; end-to-end checks ⬜)
 
 ### 1D1. New file `backend/app/agents/memory/tools.py`
 (The `agents/memory/` package exists.) The tools are **methods on a small class** that holds the repo. That's dependency injection: the class gets its database from whoever creates it, so tests can pass a fake repo. Because `ProfileRepo.add_memory` takes a whole `MemoryEntry`, **the tool builds it**, including `order_num`:
@@ -275,7 +275,7 @@ Add a `## Memory` section to [prompts.py](../../backend/app/agents/food_agent/pr
 - **Remember** (one fact per call, short, third person): lasting preferences, kitchen or household facts, reactions to recipes ("found it too salty"), formatting wishes ("always grams", "short steps"). Reuse an existing section when one fits.
 - **Don't remember:** one-off details of this request ("tonight I fancy pasta"), small talk, or anything already in the profile or MEMORY NOTES.
 - **Never remember allergies, intolerances or diets.** Respect them for this conversation, and tell the user to add them under Food rules on their profile page, because only that is enforced.
-- If a note is wrong, or the user asks you to forget it, use `forget`. To change a note, `forget` the old one and then `remember` the new one.
+- If a note is wrong, or the user asks you to forget it, use `forget`. To change a note, use `update_memory` (keeps its section and position).
 - When you remember something, say so in one short phrase ("Noted: grams from now on.").
 - Update the "never claim to have … remembered something" line: it's only a false claim if `remember` didn't return `ok`.
 
@@ -416,7 +416,7 @@ What it's for:
 - [x] 1A `about_me` on `UserProfile` + `ProfileUpdate`; `models/memory.py` (`MemoryEntry`/`MemorySection`/`MemoryDoc`)
 - [ ] 1A `DataExport.memories`; length limits on `MemoryEntry`
 - [x] 1B `ProfileRepo` (`get_profile`, `list/add/delete_memory`) + `scratch/memory_smoke.py`
-- [ ] 1B **await `.set()` in `add_memory`**, then run the smoke test
+- [x] 1B **await `.set()` in `add_memory`**, then run the smoke test (passes 2026-12-08)
 - [x] 1C `MemoryOperations.build_memory_doc` + `convert_to_markdown`
 - [ ] 1C `profile_context.py` + `test_profile_context.py` + `test_memory_utils.py`
 - [ ] 1D `MemoryTools` + tests with a fake repo; `build_food_agent(memory_tools)`; `Main(profiles=...)`; memory rules in `prompts.py`; three end-to-end checks
