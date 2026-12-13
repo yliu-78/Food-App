@@ -1,9 +1,11 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from google.adk.agents import LlmAgent
 from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.planners import BuiltInPlanner
+from google.genai import types
 from google.adk.skills import load_skill_from_dir
 from google.adk.tools.google_search_tool import GoogleSearchTool
 from google.adk.tools.skill_toolset import SkillDiscoveryMode, SkillToolset
@@ -24,6 +26,7 @@ class RecipeReply(BaseModel):
     system adds after the allergen check, so it can't be the LLM's output."""
     kind: Literal["recipe"] = "recipe"
     recipe: Recipe
+    message: str = Field(description="1 to 3 sentences of markdown shown above the card: what you made and why it suits them; on a change, what you changed and why.")
 
 
 class AgentReply(BaseModel):
@@ -62,6 +65,9 @@ def build_food_agent(memory_tools: list | None = None) -> LlmAgent:
         name="food_agent",
         model="gemini-3.5-flash",               # from config.py later
         instruction=instruction,
+        # Gemini thinks either way; include_thoughts also returns a SUMMARY of that
+        # thinking, which Main streams to the user while they wait.
+        planner=BuiltInPlanner(thinking_config=types.ThinkingConfig(include_thoughts=True)),
         tools=[
             GoogleSearchTool(bypass_multi_tools_limit=True),   # lets search sit alongside other tools
             SkillToolset(

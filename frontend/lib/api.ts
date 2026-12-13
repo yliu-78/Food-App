@@ -11,7 +11,40 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 // Hand-written for the skeleton. Slice 1 replaces these with types generated
 // from the backend's /openapi.json (openapi-typescript), so they can't drift.
 export type Chat = { id: string; title: string };
-export type StreamEvent = { type: string; [key: string]: unknown };
+
+// Mirrors backend/app/models/ (only the fields the page shows).
+export type Ingredient = { name: string; quantity: number | null; unit: string | null; notes: string | null };
+export type Recipe = {
+  title: string;
+  summary: string;
+  servings: number;
+  prep_minutes: number;
+  cook_minutes: number;
+  difficulty: string;
+  allergens_present: string[];
+  ingredients: Ingredient[];
+  equipment: string[];
+  steps: { text: string; tip: string | null; timer_minutes: number | null }[];
+  notes: { title: string; body: string }[];
+  substitutions: string[];
+  suggested_tweaks: string[];
+};
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content:
+    | { kind: "text"; text: string }
+    | { kind: "recipe"; message: string; recipe: { id: string; recipe: Recipe } };
+};
+export type Stage = "researching" | "writing" | "checking_allergens" | "saving";
+// A union told apart by `type`: inside `if (event.type === "thinking")`,
+// TypeScript knows that `event.text` exists.
+export type StreamEvent =
+  | { type: "status"; stage: Stage }
+  | { type: "thinking"; text: string }
+  | { type: "message"; message: ChatMessage }
+  | { type: "done"; latency_ms: number; usage_remaining: number }
+  | { type: "error"; code: string; message: string };
 
 async function authHeader(): Promise<Record<string, string>> {
   const user = getFirebaseAuth().currentUser;
@@ -40,8 +73,9 @@ export async function createChat(): Promise<Chat> {
 
 /**
  * POST /chats/{id}/messages → a Server-Sent Events stream.
- * Calls `onEvent` once per event as it arrives (user message, assistant
- * message, done / error). Resolves when the server closes the stream.
+ * Calls `onEvent` once per event as it arrives (user message, thinking / status,
+ * assistant message, done / error). Resolves when the server closes the stream;
+ * throws if it closed early, i.e. without a final `done` or `error`.
  */
 export async function sendMessage(
   chatId: string,
@@ -60,6 +94,7 @@ export async function sendMessage(
   // read chunk by chunk, like iterating `httpx.stream(...).iter_text()`.
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
+  let finished = false;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -72,8 +107,12 @@ export async function sendMessage(
       buffer = buffer.slice(end + 2);
       for (const line of block.split("\n")) {
         // Other lines (e.g. ": ping" keep-alives FastAPI sends every 15 s) are ignored.
-        if (line.startsWith("data:")) onEvent(JSON.parse(line.slice(5).trim()));
+        if (!line.startsWith("data:")) continue;
+        const event: StreamEvent = JSON.parse(line.slice(5).trim());
+        if (event.type === "done" || event.type === "error") finished = true;
+        onEvent(event);
       }
     }
   }
+  if (!finished) throw new Error("The connection closed before the reply was finished. Please try again.");
 }

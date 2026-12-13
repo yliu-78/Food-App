@@ -39,6 +39,7 @@ The raw schema that `openapi-typescript` will read is at `/openapi.json`. `tests
 - **`POST /chats/{id}/messages`** returns Server-Sent Events. This is one HTTP response that stays open, and the server writes a line each time something happens:
   ```
   data: {"type":"message","message":{...the user's message, now saved...}}
+  data: {"type":"thinking","text":"**Planning the dish** The user wants..."}
   data: {"type":"status","stage":"researching"}
   data: {"type":"status","stage":"writing"}
   data: {"type":"status","stage":"checking_allergens"}
@@ -46,6 +47,7 @@ The raw schema that `openapi-typescript` will read is at `/openapi.json`. `tests
   data: {"type":"message","message":{...assistant message with kind:"recipe"...}}
   data: {"type":"done","latency_ms":14200,"usage_remaining":26}
   ```
+  `thinking` events are pieces of the model's thought summary: append them in order. They are for the wait only and aren't stored. `checking_allergens` isn't sent until the checker exists.
   **Errors come in two kinds.** Once the first event is sent, the HTTP status (`200`) can't change. So checks that can be made up front (unknown chat → `404`, limit reached → `429`) run in FastAPI dependencies **before** the stream opens, and return a normal `ErrorResponse`. Anything that fails after that (Gemini error, the allergen check failing twice) is sent as `{"type":"error",...}` inside the stream, which then closes. The rate-limit counter goes up **before** Gemini is called, so failed requests still count.
   Tweaks are plain messages. The server sends the last few messages and the profile context to the agent, so the client doesn't send any history.
 - **`POST /chats/{id}/clear`** keeps the chat itself but deletes its messages and any **unsaved** recipes from it. Saved recipes have their `chat_id` set to null. Events and the profile are kept, as the confirm dialog (screen 5) says.

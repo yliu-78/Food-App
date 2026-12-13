@@ -17,6 +17,7 @@ from backend.app.models.chat import (
     StatusEvent,
     StreamEvent,
     TextContent,
+    ThinkingEvent,
 )
 from backend.app.models.common import ErrorResponse, ItemType, Page, SourceLink
 from backend.app.models.event import Event, FeedbackRequest
@@ -37,8 +38,10 @@ from backend.app.models.recipe import (
     GenerationMetadata,
     Ingredient,
     Recipe,
+    RecipeNote,
     RecipeSummary,
     RecipeUserState,
+    Step,
     StoredRecipe,
 )
 
@@ -65,15 +68,18 @@ __all__ = [
     "ProfileUpdate",
     "Recipe",
     "RecipeContent",
+    "RecipeNote",
     "RecipeSummary",
     "RecipeUserState",
     "SendMessageRequest",
     "SoftPreferences",
     "SourceLink",
     "StatusEvent",
+    "Step",
     "StoredRecipe",
     "StreamEvent",
     "TextContent",
+    "ThinkingEvent",
     "UsageInfo",
     "UserProfile",
     "Vocab",

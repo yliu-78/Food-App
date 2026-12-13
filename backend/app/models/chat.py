@@ -42,13 +42,20 @@ class Chat(BaseModel):
 
 
 class TextContent(BaseModel):
+    """A plain chat bubble: answers, guidance ("my sauce split, help"), questions back."""
+
     kind: Literal["text"] = "text"
-    text: str
+    text: str = Field(description="Markdown allowed (lists, bold); no headings.")
 
 
 class RecipeContent(BaseModel):
+    """A recipe card, with the conversational `message` shown above it. `message`
+    lives here, not in Recipe: it belongs to the conversation ("I swapped the cream
+    because…"), so it shouldn't follow the recipe onto the Saved page."""
+
     kind: Literal["recipe"] = "recipe"
     recipe: StoredRecipe
+    message: str = ""  # default: messages stored before this field existed
 
 
 MessageContent = Annotated[TextContent | RecipeContent, Field(discriminator="kind")]
@@ -85,6 +92,7 @@ class SendMessageRequest(BaseModel):
 # POST /chats/{id}/messages answers with a stream of these, one per SSE `data:` line:
 #   status(researching) → status(writing) → status(checking_allergens)
 #   → status(saving) → message → done
+# with `thinking` events (the model's thought summary) arriving in between.
 # The status events drive the progress chips ("✓ Researched ideas" ..)
 
 Stage = Literal["researching", "writing", "checking_allergens", "saving"]
@@ -93,6 +101,14 @@ Stage = Literal["researching", "writing", "checking_allergens", "saving"]
 class StatusEvent(BaseModel):
     type: Literal["status"] = "status"
     stage: Stage
+
+
+class ThinkingEvent(BaseModel):
+    """A piece of the model's thought summary, as it is generated. Append the pieces
+    in order. Shown while waiting only: never stored with the message."""
+
+    type: Literal["thinking"] = "thinking"
+    text: str
 
 
 class MessageEvent(BaseModel):
@@ -115,5 +131,5 @@ class ErrorEvent(BaseModel):
 
 
 StreamEvent = Annotated[
-    StatusEvent | MessageEvent | DoneEvent | ErrorEvent, Field(discriminator="type")
+    StatusEvent | ThinkingEvent | MessageEvent | DoneEvent | ErrorEvent, Field(discriminator="type")
 ]

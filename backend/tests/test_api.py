@@ -38,7 +38,7 @@ def test_openapi_has_every_contract_endpoint():
 
     schemas = spec["components"]["schemas"]
     for name in ["MeResponse", "StoredRecipe", "ChatDetail", "SendMessageRequest", "RecipeSummary",
-                 "StatusEvent", "MessageEvent", "DoneEvent", "ErrorEvent", "ErrorResponse"]:
+                 "StatusEvent", "ThinkingEvent", "MessageEvent", "DoneEvent", "ErrorEvent", "ErrorResponse"]:
         assert name in schemas
 
 

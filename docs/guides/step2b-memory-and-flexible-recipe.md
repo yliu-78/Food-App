@@ -421,9 +421,9 @@ What it's for:
 - [ ] 1C `profile_context.py` + `test_profile_context.py` + `test_memory_utils.py`
 - [ ] 1D `MemoryTools` + tests with a fake repo; `build_food_agent(memory_tools)`; `Main(profiles=...)`; memory rules in `prompts.py`; three end-to-end checks
 - [ ] 1E (Slice 2) `/profile/memories` routes
-- [ ] 2A `Step`, `RecipeNote`, `notes`, field descriptions, `message` (agent + API), `parent_recipe_id`, docstrings; `test_models.py` fixture fixed
-- [ ] 2B `SKILL.md` updated; `try_main.py` run
-- [ ] 2C `recipe_to_markdown()` + test; used in `try_main.py`
+- [x] 2A `Step`, `RecipeNote`, `notes`, field descriptions, `message` (agent + API), `parent_recipe_id`, docstrings; `test_models.py` fixture fixed (2026-12-12; extras: read-time upgrade for old string `steps`, `sources` described as "leave empty" and cleared in `Main`)
+- [ ] 2B `SKILL.md` updated ✅; `try_main.py` run against the real model ⬜
+- [x] 2C `recipe_to_markdown()` + `tests/unit/test_recipe_markdown.py`; used in `try_main.py`
 - [ ] `uv run pytest` green
 
 ## Not in this guide (comes later)

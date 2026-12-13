@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from backend.app.main import Main  # noqa: E402
+from backend.app.recipe_markdown import recipe_to_markdown  # noqa: E402
 
 PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."
 
@@ -29,7 +30,11 @@ async def main(text: str) -> None:
     runner = Main()
     try:
         result = await runner.run_agent(uid="dev-user", text=text, profile=PROFILE)
-        print("REPLY:", result["reply"].model_dump_json(indent=2) if result["reply"] else None)
+        reply = result["reply"]
+        if reply and reply.content.kind == "recipe":  # read it the way a user would
+            print("REPLY (recipe):\n" + recipe_to_markdown(reply.content.recipe, reply.content.message))
+        else:
+            print("REPLY:", reply.model_dump_json(indent=2) if reply else None)
         print("SESSION:", json.dumps(result["session"].state, indent=2))
         print("TRACE:", json.dumps(result["trace"].summary(), indent=2))
     finally:

@@ -159,6 +159,21 @@ data: {"type":"done","latency_ms":31800,"usage_remaining":30}
 
 The browser has a built-in `EventSource` for SSE, but it only supports `GET` and can't send an `Authorization` header. We need `POST` + a token, so we read the stream by hand.
 
+### Thinking and progress events (added 2026-12-12)
+
+What happens between Send and the recipe:
+
+1. [agent.py](../../backend/app/agents/food_agent/agent.py): `include_thoughts=True` asks Gemini to return a **summary of its reasoning** next to the answer.
+2. [main.py](../../backend/app/main.py) `stream_agent`: ADK's "SSE streaming mode" hands us the model's output in small **partial** events, then one complete copy. `progress_events` takes thinking text from the partials and tool calls (web search) from the complete ones.
+3. `handle_message` yields each one straight away, so it becomes a `data:` line on the open response.
+4. [page.tsx](../../frontend/app/page.tsx) `handleEvent` switches on `type`: `thinking` is appended to a string, `status` changes the box's label, `message` adds a bubble or a [RecipeCard](../../frontend/components/RecipeCard.tsx). Each state change redraws the page, like `st.empty()` being rewritten.
+
+Python analogy: `stream_agent` is a generator that yields progress and finally the result, like LangGraph's `.astream` with several stream modes.
+
+**When it breaks halfway:** the `200` status goes out with the first event, so a later failure can't be a 4xx/5xx. If the backend catches it, it sends an `error` event. If the connection itself dies, the stream just stops, which looks the same as a normal end, so `sendMessage` checks that the last event was `done` or `error` and throws if not.
+
+The thinking is kept only in the browser, so it's gone after a reload. To check it: DevTools → Network → the `messages` request → Response / EventStream shows every event.
+
 ---
 
 ## 7. CORS: why the browser blocked nothing (yet)
@@ -262,7 +277,7 @@ Stop either server with **Ctrl+C** in its terminal.
 | Console: *blocked by CORS policy* | Frontend origin not in `CORS_ORIGINS`, or the backend isn't running |
 | `TypeError: Failed to fetch` | Backend not running, wrong `NEXT_PUBLIC_API_URL`, or CORS |
 | `401: {"detail":"unauthenticated"}` | Token rejected: usually a different Firebase project, or `GOOGLE_CLOUD_PROJECT` in `backend/.env` isn't `numeric-drummer-515122-g4` |
-| Send spins about 30 s, then events appear | Normal: the agent takes that long. Status chips come in Slice 1 |
+| Send spins about 30 s, then events appear | Normal: the agent takes that long. The thinking box fills after about 10 s |
 
 ---
 
@@ -270,6 +285,5 @@ Stop either server with **Ctrl+C** in its terminal.
 
 - **Generated types** from `/openapi.json` (Slice 1), replacing the hand-written `Chat` / `StreamEvent`.
 - **Components** (`components/`): recipe card, chat bubbles, sidebar, following the mockups in `frontend-design/`. Plus styling with shadcn/ui.
-- **Showing the stream properly** (status chips, a rendered recipe card instead of raw JSON).
 - **Deploying:** backend to Cloud Run, frontend to Firebase App Hosting, then `CORS_ORIGINS` + authorized domains for the real URLs. That's progress items 9–11.
 - `next.config.ts` turns on `cacheComponents` / `partialPrefetching` (current `create-next-app` defaults). They control caching of **server-rendered** content. Our page is all client-side, so they don't affect it yet.

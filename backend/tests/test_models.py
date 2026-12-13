@@ -12,6 +12,8 @@ from backend.app.models import (
     Ingredient,
     Recipe,
     RecipeContent,
+    RecipeNote,
+    Step,
     StoredRecipe,
     StreamEvent,
     TextContent,
@@ -37,9 +39,14 @@ def make_recipe() -> Recipe:
             Ingredient(name="salt and black pepper", unit="to taste"),
         ],
         main_ingredient_ids=["chicken_thigh", "spinach"],
-        steps=["Mix the marinade.", "Grill the chicken.", "Wilt the spinach."],
+        steps=[
+            Step(text="Mix the marinade."),
+            Step(text="Grill the chicken.", tip="Don't move it for the first 4 minutes.", timer_minutes=8),
+            Step(text="Wilt the spinach."),
+        ],
         allergens_present=["milk"],
         suggested_tweaks=["Make it vegetarian", "Less garlic"],
+        notes=[RecipeNote(title="Make ahead", body="Marinate up to **24 hours** in the fridge.")],
     )
 
 
@@ -80,6 +87,23 @@ def test_unknown_allergen_rejected():
 def test_stored_recipe_round_trip():
     s = make_stored()
     assert StoredRecipe.model_validate_json(s.model_dump_json()) == s
+
+
+def test_old_recipe_with_plain_string_steps_still_loads():
+    """Recipes stored before Step existed have steps as strings; they upgrade on read."""
+    old = make_recipe().model_dump(mode="json")
+    old["steps"] = ["Mix the marinade.", "Grill the chicken."]
+    del old["notes"]
+    r = Recipe.model_validate(old)
+    assert r.steps == [Step(text="Mix the marinade."), Step(text="Grill the chicken.")]
+    assert r.notes == []
+
+
+def test_old_recipe_message_without_message_field_loads():
+    raw = {"kind": "recipe", "recipe": make_stored().model_dump(mode="json")}
+    content = RecipeContent.model_validate(raw)
+    assert content.message == ""
+    assert content.recipe.parent_recipe_id is None
 
 
 def test_message_content_discriminator():

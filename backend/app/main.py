@@ -31,12 +31,14 @@ from dotenv import load_dotenv
 # already set, so on Cloud Run (which sets them itself, with no .env) it does nothing.
 try:
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-except:
-    load_dotenv("backend\.env")
+except NameError:  # no __file__ when run as a cell in the interactive window
+    load_dotenv("backend/.env")
 
 import google.adk  # noqa: E402  (after load_dotenv on purpose)
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.events import Event
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService, InMemorySessionService, Session
 from google.genai import types
@@ -54,7 +56,7 @@ from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
 from backend.app.models import (AllergenCheck, ChatMessage, DoneEvent, ErrorEvent, Chat,
     GenerationMetadata, MessageContent, MessageEvent, RecipeContent, SendMessageRequest,
-    StoredRecipe, StreamEvent, TextContent)
+    StatusEvent, StoredRecipe, StreamEvent, TextContent, ThinkingEvent)
 
 logger = logging.getLogger("food_app.agent")
 
@@ -62,6 +64,24 @@ APP_NAME = "food_app"
 DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # used only when Main has no ProfileRepo
 PIPELINE_VERSION = "food_agent_v0"
 DAILY_LIMIT = 30  # real counter in Slice 5
+
+def progress_events(event: Event) -> list[StreamEvent]:
+    """One ADK event -> what the user should see of it while they wait.
+
+    With streaming on, a model response arrives as many `partial` events (small
+    pieces) followed by one complete, non-partial copy of the same thing. So the
+    thinking text comes from the partials only (else it shows twice), and tool
+    calls from the complete events only.
+    """
+    if event.partial:
+        parts = event.content.parts if event.content else None
+        return [ThinkingEvent(text=p.text) for p in parts or [] if p.thought and p.text]
+    if any(c.name == "google_search_agent" for c in event.get_function_calls()):
+        return [StatusEvent(stage="researching")]  # Search is about to run
+    if any(r.name == "google_search_agent" for r in event.get_function_responses()):
+        return [StatusEvent(stage="writing")]  # Search is back
+    return []
+
 
 class Main:
     """Owns the Runner and runs one agent request at a time per call.
@@ -103,33 +123,38 @@ class Main:
             prompt += f"\n(Serves {body.servings}.)"
         if body.max_minutes:
             prompt += f"\n(Max {body.max_minutes} minutes total.)"
+        # The try covers saving too: the 200 status has already been sent, so any
+        # failure from here on can only reach the user as an ErrorEvent.
         try:
             profile = await self.load_profile_context(uid)
-            outputs = await self.run_agent(uid, prompt, profile)
-            reply = outputs["reply"]
-            trace = outputs["trace"]
+            async for item in self.stream_agent(uid, prompt, profile):
+                if isinstance(item, dict):  # the last item: the finished result
+                    reply, trace = item["reply"], item["trace"]
+                else:  # progress: pass it straight on to the browser
+                    yield item
+            if reply is None:
+                yield ErrorEvent(code="generation_failed", message="No reply was produced.")
+                return
+
+            # 3. Turn the agent's reply into what the API stores and shows.
+            content = self.to_message_content(reply, chat.id, prompt, trace)
+            # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
+
+            # 4. Save it, then send it.
+            is_recipe = isinstance(content, RecipeContent)
+            if is_recipe:
+                yield StatusEvent(stage="saving")
+                await self.repo.save_recipe(uid, content.recipe)
+            assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
+            await self.repo.touch_chat(
+                uid, chat.id,
+                title=body.text[:60] if chat.title == "New session" else None,  # first message names the chat
+                new_recipe=is_recipe,
+            )
         except Exception:
-            logger.exception("agent failed")  # the trace was already recorded inside run_agent
+            logger.exception("handle_message failed")  # an agent failure's trace is already recorded (stream_agent)
             yield ErrorEvent(code="generation_failed", message="Something went wrong. Please try again.")
             return
-        if reply is None:
-            yield ErrorEvent(code="generation_failed", message="No reply was produced.")
-            return
-
-        # 3. Turn the agent's reply into what the API stores and shows.
-        content = self.to_message_content(reply, chat.id, prompt, trace)
-        # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
-
-        # 4. Save it, then send it.
-        is_recipe = isinstance(content, RecipeContent)
-        if is_recipe:
-            await self.repo.save_recipe(uid, content.recipe)
-        assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
-        await self.repo.touch_chat(
-            uid, chat.id,
-            title=body.text[:60] if chat.title == "New session" else None,  # first message names the chat
-            new_recipe=is_recipe,
-        )
         yield MessageEvent(message=assistant_msg)
         yield DoneEvent(latency_ms=int((time.monotonic() - started) * 1000),
                         usage_remaining=DAILY_LIMIT)
@@ -153,7 +178,9 @@ class Main:
         stored = StoredRecipe(
             id=uuid.uuid4().hex,
             chat_id=chat_id,
-            recipe=c.recipe,  # TODO A3(a): replace recipe.sources with URLs from grounding chunks
+            # Drop whatever the LLM put in sources (it has invented URLs before).
+            # TODO A3(a): fill it from the grounding chunks instead.
+            recipe=c.recipe.model_copy(update={"sources": []}),
             # PLACEHOLDER until safety/allergens.py exists (part D). Not a real check.
             allergen_check=AllergenCheck(passed=True, checked_allergens=[]),
             generation=GenerationMetadata(
@@ -163,16 +190,26 @@ class Main:
             ),
             created_at=datetime.now(UTC),
         )
-        return RecipeContent(recipe=stored)
+        return RecipeContent(message=c.message, recipe=stored)
 
     async def run_agent(
         self, uid: str, text: str, profile: str, request_id: str | None = None
     ) -> dict[str, Any]:
-        """Run food_agent on one user message. Returns a dict:
+        """Run food_agent on one user message and wait for the whole answer (scripts
+        and evals; the API uses stream_agent). Returns a dict:
             "reply":   AgentReply | None  (None if the agent produced none)
             "session": Session            (the finished ADK session, for debugging)
             "trace":   AgentTrace
         Raises whatever the agent raised; the trace is still recorded in that case."""
+        async for item in self.stream_agent(uid, text, profile, request_id):
+            if isinstance(item, dict):
+                return item
+
+    async def stream_agent(
+        self, uid: str, text: str, profile: str, request_id: str | None = None
+    ) -> AsyncIterator[StreamEvent | dict[str, Any]]:
+        """Run food_agent, yielding ThinkingEvent / StatusEvent while it works and,
+        as the LAST item, the result dict described in run_agent."""
         request_id = request_id or uuid.uuid4().hex
         await self.sessions.create_session(
             app_name=APP_NAME,
@@ -184,11 +221,14 @@ class Main:
 
         started, error = time.monotonic(), None
         try:
-            async for _event in self.food_agent_runner.run_async(
-                user_id=uid, session_id=request_id, new_message=message
+            async for event in self.food_agent_runner.run_async(
+                user_id=uid, session_id=request_id, new_message=message,
+                # SSE mode: get the model's output in pieces as it's generated.
+                # Only the complete events are saved to the session.
+                run_config=RunConfig(streaming_mode=StreamingMode.SSE),
             ):
-                # import pdb; pdb.set_trace()
-                pass  # Slice 1: map events to SSE status chips here
+                for progress in progress_events(event):
+                    yield progress
         except Exception as e:
             error = repr(e)
             raise
@@ -205,7 +245,7 @@ class Main:
             self.record_trace(trace)
 
         reply = session.state.get("reply")  # written by output_key="reply"
-        return {
+        yield {
             "reply": AgentReply.model_validate(reply) if reply else None,
             "session": session,
             "trace": trace
@@ -239,8 +279,8 @@ class Main:
             grounding = event.grounding_metadata
             if grounding and grounding.web_search_queries:
                 trace.search_queries.extend(grounding.web_search_queries)
-            # One usage_metadata per model response. Fine to sum while streaming
-            # is off (the default); with streaming, partial events would double count.
+            # One usage_metadata per model response, so summing is right: the session
+            # only keeps complete events, never the partial ones from streaming.
             usage = event.usage_metadata
             if usage:
                 trace.input_tokens += usage.prompt_token_count or 0

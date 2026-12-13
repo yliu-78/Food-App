@@ -424,7 +424,7 @@ Deliberately tiny, but every connection in the stack runs in production.
 ### Step 3: Vertical slices
 | Slice | Content | Target |
 |---|---|---|
-| 1. Chat + recipe card | App shell and sidebar, `GET/POST /chats`, `GET /chats/{id}`, SSE progress chips, recipe card UI (structured core + flexible slots: `message`, step tips, `notes`, as markdown), recipe stored with generation metadata, `MOCK_LLM` mode, generated TS types | to 8 Dec |
+| 1. Chat + recipe card | App shell and sidebar, `GET/POST /chats`, `GET /chats/{id}`, SSE progress chips (`run_agent` becomes an async generator that yields status events from ADK's event loop and ends with a final result event; `handle_message` passes the status events through and handles the result; replaces the dict return), recipe card UI (structured core + flexible slots: `message`, step tips, `notes`, as markdown), recipe stored with generation metadata, `MOCK_LLM` mode, generated TS types | to 8 Dec |
 | 2. Profile | Onboarding (incl. `about_me`), `GET /me`, `PUT /profile`, `GET /vocab`, `build_profile_context()` feeding the agent, so the profile visibly changes the output; **memory**: `remember`/`forget` tools, `users/{uid}/memories`, notes in the profile context, memory evals | to 8 Dec |
 | 3. Feedback & events | Event logger, impressions/views/saves, `POST /feedback` + save buttons with `user_state`, `features.rebuild()`, `recommend/` protocols with heuristic implementations | to 15 Dec |
 | 4. Library | Saved page (`GET /recipes`), profile edit (incl. "About me" and viewing/deleting memories), tweaks as follow-up messages (chat history as context; new version with `parent_recipe_id`), clear session, data and privacy (export, clear history, delete profile; all three cover memories) | to 15 Dec |

@@ -1,11 +1,16 @@
 """Main.build_trace: turning an ADK Session into an AgentTrace. No model calls:
 the session is built by hand from the same Event objects a real run produces."""
 
+import asyncio
+from datetime import UTC, datetime
+
 from google.adk.events import Event
 from google.adk.sessions import Session
 from google.genai import types
 
-from backend.app.main import Main
+from backend.app.agents.food_agent.agent import AgentReply
+from backend.app.main import Main, progress_events
+from backend.app.models import Chat, ChatMessage, SendMessageRequest, TextContent
 
 
 def fake_session() -> Session:
@@ -55,3 +60,43 @@ def test_trace_summary_has_no_user_content():
 def test_build_trace_without_session():
     trace = Main().build_trace(None, "u1", "req-1", latency_ms=5, error="RuntimeError()")
     assert trace.error == "RuntimeError()" and trace.events == []
+
+
+def test_progress_events_takes_thinking_from_partials_only():
+    content = types.Content(role="model", parts=[types.Part(text="Planning", thought=True),
+                                                 types.Part(text='{"content"')])
+    partial = Event(author="food_agent", content=content, partial=True)
+    assert [(e.type, e.text) for e in progress_events(partial)] == [("thinking", "Planning")]
+    # The complete copy that follows must not repeat it.
+    assert progress_events(Event(author="food_agent", content=content)) == []
+
+
+def test_progress_events_reports_search():
+    call = Event(author="food_agent", content=types.Content(role="model", parts=[types.Part(
+        function_call=types.FunctionCall(name="google_search_agent", args={}))]))
+    assert [e.stage for e in progress_events(call)] == ["researching"]
+
+
+def test_failed_save_reaches_the_user_as_an_error_event():
+    """The 200 is already sent, so a Firestore failure must become an ErrorEvent."""
+    now = datetime.now(UTC)
+
+    class BrokenRepo:
+        async def add_message(self, uid, chat_id, role, content):
+            if role == "assistant":
+                raise RuntimeError("Firestore down")
+            return ChatMessage(id="m1", role=role, content=content, created_at=now)
+
+    main = Main(repo=BrokenRepo())
+
+    async def fake_stream(uid, text, profile, request_id=None):
+        reply = AgentReply(content=TextContent(text="hi"))
+        yield {"reply": reply, "session": None, "trace": main.build_trace(None, uid, "r", 1, None)}
+
+    main.stream_agent = fake_stream
+    chat = Chat(id="c1", title="New session", created_at=now, updated_at=now)
+
+    async def collect():
+        return [e.type async for e in main.handle_message("u1", chat, SendMessageRequest(text="hi"))]
+
+    assert asyncio.run(collect()) == ["message", "error"]

@@ -3,15 +3,39 @@
 // that line, Next.js would treat it as a Server Component: rendered once to HTML on
 // the server, with no interactivity.
 //
-// The walking-skeleton page (HANDOFF §11, Step 2): sign in with Google, type a
-// prompt, see the raw events the backend streams back. Deliberately unstyled.
+// The chat page: sign in with Google, send a message, watch the agent think, then
+// read the reply as a text bubble or a recipe card. Deliberately plain.
 // Walkthrough: docs/learning/frontend-skeleton.md
 
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { useEffect, useState } from "react";
 
-import { createChat, sendMessage, type StreamEvent } from "@/lib/api";
+import Markdown from "@/components/Markdown";
+import RecipeCard from "@/components/RecipeCard";
+import { createChat, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
+
+const STAGE_LABELS: Record<Stage, string> = {
+  researching: "Searching the web…",
+  writing: "Writing your recipe…",
+  checking_allergens: "Checking allergens…",
+  saving: "Saving…",
+};
+
+// The model's thought summary. <details> is a built-in HTML collapsible box.
+function Thinking({ label, text, open }: { label: string; text: string; open?: boolean }) {
+  return (
+    <details open={open} className="rounded bg-neutral-100 p-3 text-sm text-neutral-600">
+      <summary className="cursor-pointer font-medium">{label}</summary>
+      {/* flex-col-reverse keeps the box scrolled to the newest text */}
+      <div className="flex max-h-48 flex-col-reverse overflow-y-auto">
+        <div>
+          <Markdown>{text}</Markdown>
+        </div>
+      </div>
+    </details>
+  );
+}
 
 // A React component is a function that returns what to show (JSX: HTML-like
 // syntax inside TypeScript). React calls it again whenever its state changes,
@@ -24,7 +48,12 @@ export default function Home() {
   const [authReady, setAuthReady] = useState(false);
   const [text, setText] = useState("quick vegetarian dinner for 2 under 30 minutes");
   const [chatId, setChatId] = useState<string | null>(null);
-  const [events, setEvents] = useState<StreamEvent[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // What the agent is doing right now, and what it has thought so far.
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [thinking, setThinking] = useState("");
+  // Finished thinking, kept per assistant message id (in the browser only).
+  const [thoughts, setThoughts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +66,8 @@ export default function Home() {
       return onAuthStateChanged(getFirebaseAuth(), (u) => {
         setUser(u);
         setAuthReady(true);
+        // Signed out: don't leave this user's chat on screen for the next one.
+        if (u === null) startNewChat();
       });
     } catch (e) {
       // e.g. .env.local missing: show the message instead of crashing the page
@@ -45,9 +76,36 @@ export default function Home() {
     }
   }, []);
 
+  function startNewChat() {
+    setChatId(null);
+    setMessages([]);
+    setThoughts({});
+    setError(null);
+  }
+
   async function handleSend() {
     setBusy(true);
     setError(null);
+    setStage(null);
+    setThinking("");
+    // A plain variable as well as state: state read inside this function would be
+    // the value from when Send was clicked, not the latest.
+    let thought = "";
+
+    function handleEvent(event: StreamEvent) {
+      if (event.type === "status") setStage(event.stage);
+      else if (event.type === "thinking") {
+        thought += event.text;
+        setThinking(thought);
+      } else if (event.type === "message") {
+        const message = event.message;
+        // The `(prev) => ...` form reads the latest list.
+        setMessages((prev) => [...prev, message]);
+        if (message.role === "user") setText("");
+        else setThoughts((prev) => ({ ...prev, [message.id]: thought }));
+      } else if (event.type === "error") setError(event.message);
+    }
+
     try {
       // First send creates the chat; later sends reuse it (same session).
       let id = chatId;
@@ -55,9 +113,7 @@ export default function Home() {
         id = (await createChat()).id;
         setChatId(id);
       }
-      // Append each event to the list as it streams in. The `(prev) => ...` form
-      // reads the latest list, not the one from when handleSend started.
-      await sendMessage(id, text, (event) => setEvents((prev) => [...prev, event]));
+      await sendMessage(id, text, handleEvent);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -90,17 +146,51 @@ export default function Home() {
         <h1 className="text-2xl font-bold">Food App</h1>
         <div className="text-sm">
           {user.email}{" "}
-          <button className="underline" onClick={() => signOut(getFirebaseAuth())}>
+          <button className="underline disabled:opacity-50" disabled={busy} onClick={() => signOut(getFirebaseAuth())}>
             Sign out
           </button>
         </div>
       </header>
 
-      <p className="text-sm text-neutral-500">Chat: {chatId ?? "(created on first send)"}</p>
+      {messages.map((message) => {
+        const content = message.content;
+        if (message.role === "user") {
+          return (
+            <p key={message.id} className="ml-auto w-fit whitespace-pre-wrap rounded-lg bg-black px-4 py-2 text-white">
+              {content.kind === "text" ? content.text : ""}
+            </p>
+          );
+        }
+        return (
+          <div key={message.id} className="space-y-2">
+            {thoughts[message.id] && <Thinking label="Show thinking" text={thoughts[message.id]} />}
+            {content.kind === "text" ? (
+              <Markdown>{content.text}</Markdown>
+            ) : (
+              <>
+                <Markdown>{content.message}</Markdown>
+                <RecipeCard recipe={content.recipe.recipe} />
+                {/* Tweak chips: clicking one fills the box; press Send to apply it. */}
+                <div className="flex flex-wrap gap-2">
+                  {content.recipe.recipe.suggested_tweaks.map((tweak) => (
+                    <button key={tweak} className="rounded-full border px-3 py-1 text-sm" onClick={() => setText(tweak)}>
+                      {tweak}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      {busy && <Thinking open label={stage ? STAGE_LABELS[stage] : "Thinking…"} text={thinking} />}
+      {error && <pre className="whitespace-pre-wrap text-red-600">{error}</pre>}
 
       <textarea
         className="w-full rounded border p-2"
         rows={3}
+        placeholder="What do you want to cook?"
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
@@ -110,29 +200,16 @@ export default function Home() {
           disabled={busy || text.trim() === ""}
           onClick={handleSend}
         >
-          {busy ? "Waiting for the agent… (~30 s)" : "Send"}
+          {busy ? "Working…" : "Send"}
         </button>
         <button
-          className="rounded border px-4 py-2"
+          className="rounded border px-4 py-2 disabled:opacity-50"
           disabled={busy}
-          onClick={() => {
-            setChatId(null);
-            setEvents([]);
-          }}
+          onClick={startNewChat}
         >
           New chat
         </button>
       </div>
-
-      {error && <pre className="whitespace-pre-wrap text-red-600">{error}</pre>}
-
-      {/* One box per streamed event, raw JSON. .map() turns the array into elements;
-          React needs a unique `key` on each to track them between re-renders. */}
-      {events.map((event, i) => (
-        <pre key={i} className="overflow-x-auto rounded bg-neutral-100 p-3 text-xs">
-          {JSON.stringify(event, null, 2)}
-        </pre>
-      ))}
     </main>
   );
 }
