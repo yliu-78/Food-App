@@ -6,6 +6,7 @@
 | `api-contract.md` | **The API contract**: conventions, behaviour notes, screen → field mapping. (The Pydantic models are the source of truth.) |
 | `guides/` | **Work**: step-by-step build guides to follow, one per chunk of work. Each ends with a checklist. |
 | `handovers/` | **Session handovers**: one dated note per big session (what changed, what's verified, exact next steps, gotchas). The newest is linked from `progress.md`. |
+| `archive/` | **Old state**: past versions of `progress.md` (full log, older decisions) and `HANDOFF.md` (with dated change notes). Not loaded each session; read when you need history. |
 | `learning/` | **Learning**: explainers and cheat sheets for my own reference, kept after the work is done. |
 
 ## guides/
