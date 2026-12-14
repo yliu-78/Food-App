@@ -46,6 +46,48 @@ export type StreamEvent =
   | { type: "done"; latency_ms: number; usage_remaining: number }
   | { type: "error"; code: string; message: string };
 
+// ---- Profile (Slice 2). Mirrors backend/app/models/profile.py. ----
+export type VocabEntry = { id: string; label: string };
+export type Vocab = {
+  allergens: VocabEntry[];
+  diets: VocabEntry[];
+  cuisines: VocabEntry[];
+  equipment: VocabEntry[];
+  ingredients: VocabEntry[];
+};
+export type CookingSkill = "beginner" | "intermediate" | "advanced";
+export type SpiceLevel = "none" | "mild" | "medium" | "hot";
+export type Budget = "low" | "medium" | "high";
+// What PUT /profile accepts (ProfileUpdate). The stored UserProfile is the same
+// plus server-set fields (timestamps, schema_version).
+export type ProfileUpdate = {
+  display_name: string | null;
+  hard: { allergens: string[]; dietary_rules: string[]; other_allergens: string[] };
+  soft: {
+    // { cuisine_id: weight }, e.g. { japanese: 0.5, british: -0.5 }
+    cuisines: Record<string, number>;
+    ingredients: Record<string, number>;
+    spice_tolerance: SpiceLevel | null;
+  };
+  practical: {
+    cooking_skill: CookingSkill | null;
+    equipment: string[];
+    typical_time_minutes: 15 | 30 | 45 | 60 | null;
+    household_size: number | null;
+    budget_level: Budget | null;
+  };
+  about_me: string | null;
+};
+export type UserProfile = ProfileUpdate & { schema_version: number; created_at: string; updated_at: string };
+export type MeResponse = {
+  uid: string;
+  email: string | null;
+  auth_provider: "google";
+  profile: UserProfile | null; // null = new user → onboarding
+  usage: { used: number; limit: number; resets_at: string };
+  saved_count: number;
+};
+
 async function authHeader(): Promise<Record<string, string>> {
   const user = getFirebaseAuth().currentUser;
   if (!user) throw new Error("Not signed in");
@@ -59,6 +101,35 @@ async function authHeader(): Promise<Record<string, string>> {
 // 4xx/5xx, unlike httpx's raise_for_status(); you have to check res.ok yourself.)
 async function failIfNotOk(res: Response): Promise<void> {
   if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+}
+
+// A GET with the auth header that returns parsed JSON. `<T>` is a type parameter
+// (like Python's TypeVar): getJson<Vocab>("/vocab") is typed as returning a Vocab.
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, { headers: await authHeader() });
+  await failIfNotOk(res);
+  return res.json();
+}
+
+/** GET /me → who is signed in, and their profile (null = needs onboarding). */
+export function getMe(): Promise<MeResponse> {
+  return getJson<MeResponse>("/me");
+}
+
+/** GET /vocab → the {id, label} lists behind every chip. */
+export function getVocab(): Promise<Vocab> {
+  return getJson<Vocab>("/vocab");
+}
+
+/** PUT /profile → saves the whole profile, returns it as stored. */
+export async function putProfile(profile: ProfileUpdate): Promise<UserProfile> {
+  const res = await fetch(`${API_URL}/profile`, {
+    method: "PUT",
+    headers: { ...(await authHeader()), "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+  await failIfNotOk(res);
+  return res.json();
 }
 
 /** POST /chats → a new, empty chat. */

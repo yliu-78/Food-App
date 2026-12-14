@@ -7,6 +7,7 @@ See chats.py for the annotated walkthrough of how a router file is put together.
 from fastapi import APIRouter, HTTPException
 
 from backend.app.auth import CurrentUser
+from backend.app.deps import EventsDep, RepoDep
 from backend.app.errors import NOT_IMPLEMENTED, errors
 from backend.app.models import FeedbackRequest, RecipeUserState
 
@@ -14,6 +15,19 @@ router = APIRouter(tags=["feedback"])
 
 
 @router.post("/feedback", responses=errors(401, 404))
-def post_feedback(body: FeedbackRequest, uid: CurrentUser) -> RecipeUserState:
-    """Recipe card → "I cooked it", 👍 or 👎. A toggle: sending the current rating again clears it. Always appends an event."""
+async def post_feedback(
+    body: FeedbackRequest, uid: CurrentUser, repo: RepoDep, events: EventsDep
+) -> RecipeUserState:
+    """Records what the user thought of a recipe: 👍, 👎, "I cooked it" or a swap.
+
+    User: the buttons on the recipe card; tapping the active one again turns it off.
+    Frontend: calls it and redraws the buttons from the returned state.
+    Backend: appends an event (the recommender's training data, never edited),
+    updates the recipe's user_state and rebuilds user_features.
+
+    To implement (Slice 3, step 5):
+        state = await record_action(uid, body.item_id, body.type, repo, events,
+                                    detail=body.detail)        # from backend.app.events
+        None → raise HTTPException(404, "not_found"); else return state.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)

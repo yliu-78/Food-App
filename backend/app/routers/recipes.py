@@ -7,6 +7,7 @@ See chats.py for the annotated walkthrough of how a router file is put together.
 from fastapi import APIRouter, HTTPException, Query
 
 from backend.app.auth import CurrentUser
+from backend.app.deps import EventsDep, RepoDep
 from backend.app.errors import NOT_IMPLEMENTED, errors
 from backend.app.models import Page, RecipeSummary, RecipeUserState, StoredRecipe
 
@@ -23,25 +24,73 @@ def list_recipes(
     limit: int = Query(default=50, ge=1, le=100),
     cursor: str | None = None,  # `next_cursor` from the previous page
 ) -> Page[RecipeSummary]:
-    """Saved page (`?saved=true`); Home → "Recent recipes" (`?limit=3`). Newest first; search and filters run in the browser."""
+    """The user's recipes as cards, newest first.
+
+    User: the Saved page (`?saved=true`) and "Recent recipes" on Home (`?limit=3`).
+    Frontend: renders a card per item; the Saved page's search and filters
+    (Cooked, Under 30 min, Vegetarian, Liked) run in the browser on this list.
+    Backend: reads users/{uid}/recipes as short RecipeSummary items, not full recipes.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 @router.get("/{recipe_id}", responses=errors(401, 404))
-def get_recipe(recipe_id: str, uid: CurrentUser) -> StoredRecipe:
-    """Saved page → clicking a recipe card. The full recipe, including `generation` metadata."""
+async def get_recipe(
+    recipe_id: str, uid: CurrentUser, repo: RepoDep, events: EventsDep
+) -> StoredRecipe:
+    """One full recipe.
+
+    User: Saved page → tap a card → the full recipe (ingredients, method, notes,
+    sources).
+    Frontend: renders the same recipe card as in chat, with its saved / cooked /
+    rating state.
+    Backend: reads users/{uid}/recipes/{id}, including generation metadata, and
+    logs a `view` event. Unknown id → 404.
+
+    To implement (Slice 3, step 5):
+        recipe = await repo.get_recipe(uid, recipe_id)
+        None → raise HTTPException(404, "not_found")
+        await events.add_event(new_event(uid, "view", recipe))   # from backend.app.events
+        return recipe
+    A view changes no button state, so no record_action and no rebuild.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 # Save is modelled as a resource you PUT (create) or DELETE, rather than a toggle,
 # so a retried request can't flip the state back.
 @router.put("/{recipe_id}/save", responses=errors(401, 404))
-def save_recipe(recipe_id: str, uid: CurrentUser) -> RecipeUserState:
-    """Recipe card → "Save". Idempotent: saving twice has the same effect as saving once."""
+async def save_recipe(
+    recipe_id: str, uid: CurrentUser, repo: RepoDep, events: EventsDep
+) -> RecipeUserState:
+    """Saves a recipe to the user's collection.
+
+    User: recipe card → "Save"; the button turns into "Saved" and the recipe shows
+    up on the Saved page.
+    Frontend: calls it and redraws the button from the returned state. Safe to
+    retry: saving twice = saving once.
+    Backend: logs a `save` event, marks the recipe saved (user_state), rebuilds
+    user_features.
+
+    To implement (Slice 3, step 5):
+        state = await record_action(uid, recipe_id, "save", repo, events)
+        None → raise HTTPException(404, "not_found"); else return state.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 @router.delete("/{recipe_id}/save", responses=errors(401, 404))
-def unsave_recipe(recipe_id: str, uid: CurrentUser) -> RecipeUserState:
-    """Recipe card → tapping "Saved" again to un-save."""
+async def unsave_recipe(
+    recipe_id: str, uid: CurrentUser, repo: RepoDep, events: EventsDep
+) -> RecipeUserState:
+    """Removes a recipe from the user's collection.
+
+    User: recipe card → tap "Saved" again; it disappears from the Saved page (it
+    stays in its chat).
+    Frontend: calls it and redraws the button from the returned state.
+    Backend: logs an `unsave` event, marks the recipe not saved (user_state),
+    rebuilds user_features.
+
+    To implement (Slice 3, step 5): same as save_recipe with "unsave".
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)

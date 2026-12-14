@@ -6,13 +6,14 @@ HANDOFF.md is the **spec**; this file is the **state**. Full history (old log en
 
 ---
 
-## Current status (2026-12-13, committed up to `bde1bc6`)
+## Current status (2026-12-14, committed up to `087b7dc`)
 - **Phase:** Steps 1 + 2 combined. A (minimal agent) ✅, B (API wiring) ✅, C (deploy) half done, D (make the agent good) in progress (memory + flexible recipe).
 - **Backend live on Cloud Run:** `https://food-app-backend-277585231666.europe-west2.run.app` (rev `00002`, SA `food-app-backend@…`, env `infra/cloudrun-env.yaml`). Frontend not deployed yet.
 - **Slice 1 streaming done:** thinking + status chips + rendered recipe card, verified in a browser. Recipe ≈ 39 s (search ≈ 14 s of it), text reply ≈ 5 s.
 - **Memory (user-written, Claude reviews):** notes at `users/{uid}/memories`, `MemoryTools` (`remember`/`forget`/`update_memory`), `build_profile_context()` wired into `Main`. Live run works. Guide: [guides/step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md).
 - **Flexible recipe done in code** (`Step`, `RecipeNote`, `message`, `parent_recipe_id`, `recipe_to_markdown()`); a real-model check is left.
-- **Tests:** 45 pass; 3 stale in `tests/test_api.py` (`/healthz`, old stub tests), fixed with the B4 follow-up.
+- **Tests:** 54 pass; 4 stale in `tests/test_api.py` (`/healthz`, old stub tests that expect 501 from `/me`/`/profile`), fixed with the B4 follow-up.
+- **Slice 2 code done** (backend routes + onboarding form + `/me` redirect); browser try-out and the profile-changes-recipe check left.
 - **Not started:** `config.py`, vocab lists, `safety/`, evals.
 
 ### Known issues / loose ends
@@ -40,7 +41,11 @@ HANDOFF.md is the **spec**; this file is the **state**. Full history (old log en
 9. `app/vocab/` + `tests/test_vocab.py`; `tests/test_allergens.py` **first**, then `safety/allergens.py` (also scans free text; thinking text is not covered).
 10. `evals/` + runner (recipe, routing, memory, free-text ingredient checks); record latency and cost per recipe.
 
-**Slice 1 leftovers:** `GET /chats` + sidebar, `MOCK_LLM`, generated TS types. Then Slices 2–5 per HANDOFF §11.
+**Slice 1 leftovers:** `GET /chats` + sidebar, `MOCK_LLM`, generated TS types.
+
+**Slice 2: profile + onboarding** ([guides/slice2-profile.md](guides/slice2-profile.md)): `put_profile` ✅, `GET /vocab` ✅, `PUT /profile` + `GET /me` routes ✅, onboarding form + `/me` redirect ✅ (frontend). Next: the user tries it in a browser (explainer §7), then guide step 6 (profile-changes-recipe check), then deploy.
+
+**Slice 3: feedback + events** ([guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md)): stubs + tests in place (search `Slice 3, step`). User writes steps 1–7 (reducer, `EventRepo`, event builders, features, routes + impression, `recommend/`, features → prompt); Claude does step 8 (card buttons) after step 5. Then Slices 4–5 per HANDOFF §11.
 
 ### Later
 - The user answers the open questions at the bottom of `docs/api-contract.md`; removes email/password from mockup 1.
@@ -80,8 +85,34 @@ Decisions already written into HANDOFF (stack, agent design, memory, flexible re
 | 2026-12-12 | `Recipe.sources` is system-owned: LLM told to leave it empty, `Main` clears it | The LLM invented URLs |
 | 2026-12-12 | Old Firestore shapes upgraded on read with `mode="before"` validators | No migration script needed yet |
 | 2026-12-12 | No separate memory log; history via saved `AgentTrace`s, user view on the profile page | Logs stay content-free |
+| 2026-12-13 | No onboarding flag/timestamp: a profile existing = onboarding done; `put_profile` just writes (no read, `created_at` resets on edit) | Simplest; onboarding writes only once |
+| 2026-12-13 | Onboarding starts as a single-page form; 6-step wizard after the pilot | Time (HANDOFF §11 "If time slips") |
+| 2026-12-14 | `user_state` and `user_features` are both derived from events with one reducer, `RecipeUserState.apply`; features replay each recipe's events to a final state (a toggled-off 👍 counts as nothing) | Route and rebuild can't disagree; toggles handled without "undo" flags |
+| 2026-12-14 | Event written before `user_state`; rebuild awaited in the request (no `BackgroundTasks`) | Log is the truth; Cloud Run may throttle CPU after the response |
+| 2026-12-14 | `list_events` filters on `uid` and sorts in Python | `where` + `order_by` needs a composite index |
+| 2026-12-14 | `GET /chats/{id}` refreshes each recipe message's `user_state` from the recipe doc | Messages hold a generation-time copy of the recipe |
+| 2026-12-14 | `/onboarding` pre-fills from `GET /me` and is linked as "Edit profile" until the Profile page (Slice 4) | Needed to switch profiles for the step 6 check; no extra code path |
 
 ## Log (last few; older in the archive)
+
+### 2026-12-14: Slice 3 planned and stubbed (Claude)
+- [guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md). New stubs: `RecipeUserState.apply`, `ChatRepo.get_recipe`/`set_user_state`, `EventRepo`, `app/events.py`, `app/features.py`, `app/recommend/` (protocols done, heuristics stubbed); `models/features.py` `UserFeatures` + `EventsDep` done; route signatures final (501 until done); TODOs in `main.py`, `profile_context.py`, `chats.get_chat`.
+- 28 new tests (`test_user_state`, `test_events`, `test_features`, `recommend/test_heuristics`) fail with `NotImplementedError` until implemented; checked against a throwaway reference implementation.
+
+### 2026-12-14: Slice 2 frontend (Claude, at the user's request)
+- `/onboarding` one-page form (chips from `GET /vocab`, food rules required, pre-filled from an existing profile so it doubles as "Edit profile"); `/` calls `GET /me` after sign-in and redirects when `profile` is null; `getMe`/`getVocab`/`putProfile` in `lib/api.ts`. `pnpm build` clean; not yet tried in a browser. Explainer: [learning/onboarding-form.md](learning/onboarding-form.md).
+
+### 2026-12-14: `PUT /profile` + `GET /me` routes (user, Claude corrected)
+- Fixed: the repo must be a route parameter (`profiles: ProfileDep`), not called on the `Annotated` type; routes are `async def` and `await` directly (no inner async function returning an un-awaited coroutine); `MeResponse.saved_count` added.
+
+### 2026-12-13: `GET /vocab` (Claude, at the user's request)
+- `app/vocab/lists.py` (label dicts: 14 allergens, 7 diets, 8 equipment, 41 cuisines, ingredients empty), route in `routers/vocab.py`, `tests/unit/vocab/test_lists.py` (labels match the Literals).
+
+### 2026-12-13: `put_profile` done (Slice 2 Part 1)
+- Tests in `tests/unit/databases/test_put_profile.py`; live check with `scratch/try_put_profile.py`. Simplified at the user's request: writes the form + timestamps, no read first; `onboarding_completed_at` and `complete_onboarding` removed (a profile existing = onboarding done). Next: Part 2 (`GET /vocab`).
+
+### 2026-12-13: Slice 2 planned
+- [guides/slice2-profile.md](guides/slice2-profile.md), cut back to the user's scope: `GET /me` → onboarding form or chat, `PUT /profile`, `/vocab`, profile-changes-recipe check. 409 guard, API tests and memory checks are optional.
 
 ### 2026-12-13: progress.md and HANDOFF.md condensed
 - Full previous versions in `docs/archive/` (`progress-to-2026-12-12.md`, `HANDOFF-to-2026-12-13.md`). progress.md keeps state, open issues, next steps and non-HANDOFF decisions. HANDOFF dropped the "About me" duplicate, dated change notes and step status lines; all rules, schemas and VERIFY items kept.

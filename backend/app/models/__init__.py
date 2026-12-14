@@ -22,6 +22,7 @@ from backend.app.models.chat import (
 from backend.app.models.common import ErrorResponse, ItemType, Page, SourceLink
 from backend.app.models.event import Event, FeedbackRequest
 from backend.app.models.export import DataExport
+from backend.app.models.features import UserFeatures
 from backend.app.models.profile import (
     HardConstraints,
     MeResponse,
@@ -81,6 +82,7 @@ __all__ = [
     "TextContent",
     "ThinkingEvent",
     "UsageInfo",
+    "UserFeatures",
     "UserProfile",
     "Vocab",
     "VocabEntry",

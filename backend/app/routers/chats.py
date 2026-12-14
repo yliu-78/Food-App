@@ -17,7 +17,9 @@ How to read a route (the other router files follow the same pattern):
     -> ChatDetail
         the response model: FastAPI validates and serialises the return value
         with it, and it's what /docs shows as the response shape.
-    Docstring: shown on /docs. It names the screen and button that calls it.
+    Docstring: shown on /docs. Three parts: User (the screen and button, and what
+        they see), Frontend (when it calls this and what it does with the
+        response), Backend (what's read or written).
 """
 
 from collections.abc import AsyncIterable
@@ -34,19 +36,42 @@ router = APIRouter(prefix="/chats", tags=["chats"])
 
 @router.post("", responses=errors(401))
 async def create_chat(uid: CurrentUser, repo: RepoDep) -> Chat:
-    """Sidebar → "New session" (or the first Send on Home). Creates an empty chat; the first message sets its title."""
+    """Starts a new, empty chat session.
+
+    User: sidebar → "New session", or the first Send on the Home screen.
+    Frontend: calls it, then right away sends the typed text with
+    POST /chats/{id}/messages and switches to the session screen (/chats/{id}).
+    Backend: creates users/{uid}/chats/{id}; the first message later sets its title.
+    """
     return await repo.create_chat(uid)
 
 
 @router.get("", responses=errors(401))
 def list_chats(uid: CurrentUser, cursor: str | None = None) -> Page[Chat]:
-    """Sidebar → "Sessions" list, newest first. Pass `next_cursor` back as `?cursor=` to get more."""
+    """The user's past sessions, newest first.
+
+    User: the "Sessions" list in the sidebar / mobile menu drawer.
+    Frontend: loads it with the app shell; at the end of the list, asks for the
+    next page by passing `next_cursor` back as `?cursor=`.
+    Backend: reads users/{uid}/chats, ordered by last update.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 @router.get("/{chat_id}", responses=errors(401, 404))
 async def get_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> ChatDetail:
-    """Clicking a session in the sidebar: the chat header plus all its messages, oldest first."""
+    """Opens a past session with its whole conversation.
+
+    User: clicking a session in the sidebar shows its title and every message and
+    recipe card, as they were.
+    Frontend: on the /chats/{id} page, renders `messages` oldest first; recipe
+    messages become recipe cards.
+    Backend: reads the chat and its messages. Unknown id or another user's chat → 404.
+    """
+    # TODO Slice 3, step 5: a recipe message holds a COPY of the recipe as it was
+    # generated, so its user_state is stale once a button was tapped. Before
+    # returning, replace each recipe message's `content.recipe.user_state` with the
+    # one from `await repo.get_recipe(uid, <that recipe's id>)` (skip if None).
     return ChatDetail(chat=chat, messages=await repo.list_messages(uid, chat.id))
 
 
@@ -58,12 +83,31 @@ async def get_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> ChatD
 async def send_message(
     chat: ExistingChat, body: SendMessageRequest, uid: CurrentUser, main: MainDep
 ) -> AsyncIterable[StreamEvent]:
-    """..."""
+    """Sends what the user typed and streams back the reply (a recipe or text).
+
+    User: Send (or a tweak chip). Their bubble appears, then live "thinking" text
+    and status chips (Researching → Writing → Saving), then the recipe card or a
+    text answer. About 5 s for text, about 40 s for a recipe.
+    Frontend: reads the response as a stream of events (SSE) and updates the
+    screen on each one: `message` adds a bubble, `thinking`/`status` show
+    progress, `done` stops the spinner and updates "Recipes left today", `error`
+    shows the problem.
+    Backend: saves the user message, loads the profile + memory notes, runs the
+    agent, saves the recipe and the reply. 404/429 come back before the stream
+    starts; anything failing after that arrives as an `error` event.
+    """
     async for event in main.handle_message(uid, chat, body):
         yield event
 
 
 @router.post("/{chat_id}/clear", responses=errors(401, 404))
 def clear_chat(chat_id: str, uid: CurrentUser) -> Chat:
-    """Session → "Clear session" → confirm. Deletes messages and unsaved recipes; keeps the chat, saved recipes, events and profile."""
+    """Empties a session but keeps it in the sidebar.
+
+    User: Session → "Clear session" → confirm dialog. Messages and unsaved recipes
+    disappear; saved recipes stay on the Saved page.
+    Frontend: calls it after the confirm, then shows the session as empty.
+    Backend: deletes the chat's messages and unsaved recipes; saved ones get
+    chat_id = null. Profile and events are untouched.
+    """
     raise HTTPException(501, NOT_IMPLEMENTED)

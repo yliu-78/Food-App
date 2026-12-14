@@ -14,6 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.models.common import SourceLink
+from backend.app.models.event import EventType
 from backend.app.vocab.ids import AllergenId, CuisineId, DietId, IngredientId, SpiceLevel
 
 
@@ -133,6 +134,32 @@ class RecipeUserState(BaseModel):
     saved_at: datetime | None = None
     cooked: bool = False
     rating: Literal["up", "down"] | None = None
+
+    def apply(self, event_type: EventType, ts: datetime) -> "RecipeUserState":
+        """The state after one more event: the "reducer" of the event log (Slice 3, step 1).
+
+        Like a LangGraph reducer: (old state, update) -> new state. Two callers use it
+        and must get the same answer:
+        - events.record_action(): a button was tapped → new user_state for the card.
+        - features.compute_features(): replays ALL of a recipe's events, oldest first,
+          starting from RecipeUserState(), to rebuild "what is true now" from the log.
+
+        Rules:
+        - "save":   saved=True, saved_at=ts. Already saved → return it unchanged (keep
+                    the first saved_at), so a retried PUT changes nothing.
+        - "unsave": saved=False, saved_at=None.
+        - "cooked": flip `cooked` (tapping "I cooked it" again undoes it).
+        - "thumbs_up":   rating="up", or None if it already was "up" (toggle off).
+        - "thumbs_down": rating="down", or None if it already was "down". Going from
+                         "up" to "down" in one tap is fine: the new rating replaces it.
+        - anything else (impression, view, swap, regenerate, dismiss): unchanged.
+
+        Never change `self`: return a new object with `self.model_copy(update={...})`.
+        Pure: no Firestore, no clock (`ts` is passed in), so tests can call it directly.
+
+        Tests: tests/unit/test_user_state.py
+        """
+        raise NotImplementedError("Slice 3, step 1")
 
 
 class StoredRecipe(BaseModel):

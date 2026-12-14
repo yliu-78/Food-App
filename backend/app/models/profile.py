@@ -62,7 +62,6 @@ class UserProfile(BaseModel):
     hard: HardConstraints
     soft: SoftPreferences = SoftPreferences()
     practical: Practical = Practical()
-    onboarding_completed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     about_me: str | None = Field(
@@ -84,7 +83,6 @@ class ProfileUpdate(BaseModel):
     hard: HardConstraints
     soft: SoftPreferences = SoftPreferences()
     practical: Practical = Practical()
-    complete_onboarding: bool = False  # true on the last onboarding step
     about_me: str | None = Field(
         default=None,
         max_length=1000,

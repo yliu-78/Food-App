@@ -8,11 +8,13 @@
 // Walkthrough: docs/learning/frontend-skeleton.md
 
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import Markdown from "@/components/Markdown";
 import RecipeCard from "@/components/RecipeCard";
-import { createChat, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
+import { createChat, getMe, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
 
 const STAGE_LABELS: Record<Stage, string> = {
@@ -44,8 +46,11 @@ function Thinking({ label, text, open }: { label: string; text: string; open?: b
 export default function Home() {
   // useState: a value that survives re-renders. Calling the setter stores the new
   // value AND asks React to re-run this function. Like st.session_state + st.rerun().
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  // True once GET /me confirmed this user has a profile (else: off to onboarding).
+  const [hasProfile, setHasProfile] = useState(false);
   const [text, setText] = useState("quick vegetarian dinner for 2 under 30 minutes");
   const [chatId, setChatId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -67,14 +72,26 @@ export default function Home() {
         setUser(u);
         setAuthReady(true);
         // Signed out: don't leave this user's chat on screen for the next one.
-        if (u === null) startNewChat();
+        if (u === null) {
+          startNewChat();
+          setHasProfile(false);
+          return;
+        }
+        // Signed in: GET /me decides where they belong. No profile yet → the
+        // onboarding form (it sends them back here when they press Finish).
+        getMe()
+          .then((me) => {
+            if (me.profile === null) router.replace("/onboarding");
+            else setHasProfile(true);
+          })
+          .catch((e) => setError(String(e)));
       });
     } catch (e) {
       // e.g. .env.local missing: show the message instead of crashing the page
       setError(String(e));
       setAuthReady(true);
     }
-  }, []);
+  }, [router]);
 
   function startNewChat() {
     setChatId(null);
@@ -140,12 +157,23 @@ export default function Home() {
     );
   }
 
+  // Signed in, but GET /me hasn't answered yet (or failed: show why).
+  if (!hasProfile) {
+    return (
+      <main className="p-6">{error ? <pre className="whitespace-pre-wrap text-red-600">{error}</pre> : "Loading…"}</main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-2xl p-6 space-y-4">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Food App</h1>
         <div className="text-sm">
           {user.email}{" "}
+          {/* <Link>: an <a> link that changes page without reloading the app. */}
+          <Link className="underline" href="/onboarding">
+            Edit profile
+          </Link>{" "}
           <button className="underline disabled:opacity-50" disabled={busy} onClick={() => signOut(getFirebaseAuth())}>
             Sign out
           </button>

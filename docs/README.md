@@ -13,12 +13,15 @@
 - [step2-api-wiring.md](guides/step2-api-wiring.md): connecting the agent to the API with Firestore (Step 2, parts A–F).
 - [step2c-deploy.md](guides/step2c-deploy.md): deploying the walking skeleton: backend on Cloud Run (Dockerfile, ignore files, env vars, Cloud Trace), frontend on Firebase App Hosting, connecting them (CORS, authorized domains), the phone test. Progress items 9–11.
 - [step2b-memory-and-flexible-recipe.md](guides/step2b-memory-and-flexible-recipe.md): the memory layer (`about_me`, memory notes, `remember`/`forget` tools, `build_profile_context`) and the flexible recipe (`Step`, `notes`, `message`, code-generated markdown). Progress item 13b.
+- [slice2-profile.md](guides/slice2-profile.md): Slice 2: `GET /me` → onboarding form or chat, `PUT /profile`, `GET /vocab`, and checking the profile changes the recipe.
+- [slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md): Slice 3: how event sourcing works here (event log → `user_state` → `user_features` → prompt), the `RecipeUserState.apply` reducer, `EventRepo`, save/feedback/view routes, impressions, `features.rebuild()`, `recommend/` protocols + heuristics, the frontend buttons.
 
 ## handovers/
 - [2026-12-05-step2-wiring-and-frontend-skeleton.md](handovers/2026-12-05-step2-wiring-and-frontend-skeleton.md): Step 2 wiring done, real auth + CORS, the Next.js frontend skeleton, and how to run it.
 
 ## learning/
 - [frontend-skeleton.md](learning/frontend-skeleton.md): the `frontend/` code from zero (React, Next.js, Node, HTTP/REST, sign-in tokens, SSE, CORS), how to run it locally and how to debug it in the browser.
+- [onboarding-form.md](learning/onboarding-form.md): Slice 2's frontend: the `GET /me` redirect, file-based pages, `Link`/`useRouter`, form state (one object, never mutated, controlled inputs), required food rules, how to check and debug it.
 - [fastapi-request-flow.md](learning/fastapi-request-flow.md): how FastAPI starts, what `/docs` is, how a request's parameters get filled, the `send_message` → `handle_message` → agent flow, SSE streaming, and debugging.
 - [tracing-and-cloud-trace.md](learning/tracing-and-cloud-trace.md): OpenTelemetry vocabulary (span, trace, provider, exporter), what ADK already traces, what the Cloud Trace setup in the deploy guide does, viewing traces in the console, trying it locally, debugging.
 - [uv-cheatsheet.md](learning/uv-cheatsheet.md): `uv` commands, the files it manages, gotchas.

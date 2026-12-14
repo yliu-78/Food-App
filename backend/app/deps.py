@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, HTTPException, Request
 
 from backend.app.auth import CurrentUser
-from backend.app.databases.firebase import ChatRepo
+from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo
 from backend.app.models import Chat
 
 if TYPE_CHECKING:  # editor-only import; at runtime this would be circular
@@ -46,8 +46,18 @@ def get_main(request: Request) -> "Main":
 def get_repo(request: Request) -> ChatRepo:
     return request.app.state.repo
 
+def get_profile(request: Request) -> ProfileRepo:
+    return request.app.state.profiles
+
+def get_events(request: Request) -> EventRepo:
+    # Slice 3: needs `app.state.events = EventRepo(client)` in main.py's lifespan
+    # (guide step 2). Until then a route using EventsDep fails with AttributeError → 500.
+    return request.app.state.events
+
 MainDep = Annotated["Main", Depends(get_main)]
 RepoDep = Annotated[ChatRepo, Depends(get_repo)]
+ProfileDep = Annotated[ProfileRepo, Depends(get_profile)]
+EventsDep = Annotated[EventRepo, Depends(get_events)]
 
 
 async def existing_chat(chat_id: str, uid: CurrentUser, repo: RepoDep) -> Chat:

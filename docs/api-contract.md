@@ -35,7 +35,7 @@ The raw schema that `openapi-typescript` will read is at `/openapi.json`. `tests
 ### Behaviour notes
 
 - **`GET /me`** returns `profile: null` for a new user, and the frontend then sends them to onboarding. It also carries `usage` ("Recipes left today 27 / 30") and `saved_count` (the "Saved 12" badge), so the app shell needs only one request.
-- **`PUT /profile`** replaces the whole editable profile. Onboarding keeps its answers in the browser across the 6 steps and sends them once at the end with `complete_onboarding: true`. A half-finished onboarding therefore leaves nothing behind.
+- **`PUT /profile`** writes the whole editable profile. Onboarding keeps its answers in the browser and sends them once at the end, so a profile existing means onboarding is done, and a half-finished onboarding leaves nothing behind.
 - **`POST /chats/{id}/messages`** returns Server-Sent Events. This is one HTTP response that stays open, and the server writes a line each time something happens:
   ```
   data: {"type":"message","message":{...the user's message, now saved...}}
@@ -75,7 +75,7 @@ The raw schema that `openapi-typescript` will read is at `/openapi.json`. `tests
 | 5 Kitchen kit | | `practical.equipment` |
 | 6 Household | people, budget | `practical.household_size`, `practical.budget_level` |
 | Chip labels | | `GET /vocab` |
-| Finish | | `PUT /profile` with `complete_onboarding: true` |
+| Finish | | `PUT /profile` |
 
 ### 3. Home / new session
 | UI | Source |

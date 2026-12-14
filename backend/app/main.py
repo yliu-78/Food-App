@@ -97,6 +97,8 @@ class Main:
         # Firestore (run_agent and build_trace don't need them; handle_message does).
         self.repo = repo
         self.profiles = profiles
+        # TODO Slice 3, step 2: add `events: EventRepo | None = None` to the
+        # parameters above and store it here: self.events = events
         # One shared in-memory store; each request deletes its own session, so it
         # doesn't grow. Pass another service in tests if needed.
         self.sessions = sessions or InMemorySessionService()
@@ -145,6 +147,11 @@ class Main:
             if is_recipe:
                 yield StatusEvent(stage="saving")
                 await self.repo.save_recipe(uid, content.recipe)
+                # TODO Slice 3, step 5: log an `impression` (the card is about to be
+                # shown), if self.events is set:
+                #   await self.events.add_event(new_event(
+                #       uid, "impression", content.recipe, request_id=trace.request_id,
+                #       position=0, context={"request_text": body.text}))
             assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
             await self.repo.touch_chat(
                 uid, chat.id,
@@ -166,6 +173,8 @@ class Main:
             return DEV_PROFILE
         profile, entries = await asyncio.gather(  # two independent reads, in parallel
             self.profiles.get_profile(uid), self.profiles.list_memories(uid))
+        # TODO Slice 3, step 7: also read the learned features (None if self.events
+        # is None) and pass them on: build_profile_context(profile, entries, uid, features)
         return build_profile_context(profile, entries, uid)
 
     def to_message_content(self, reply: AgentReply, chat_id: str, prompt: str,
@@ -308,6 +317,8 @@ async def lifespan(app: FastAPI):
     client = firestore.AsyncClient()
     app.state.repo = ChatRepo(client)
     app.state.profiles = ProfileRepo(client)
+    # TODO Slice 3, step 2: app.state.events = EventRepo(client), and pass
+    # events=app.state.events to Main(...) below.
 
     # Cloud Trace: export ADK's spans to Google Cloud. Off locally; on in production
     # via ENABLE_CLOUD_TRACE in infra/cloudrun-env.yaml. Message content in spans is
