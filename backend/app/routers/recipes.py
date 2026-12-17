@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from backend.app.auth import CurrentUser
 from backend.app.deps import EventsDep, RepoDep
 from backend.app.errors import NOT_IMPLEMENTED, errors
+from backend.app.events import new_event, record_action
 from backend.app.models import Page, RecipeSummary, RecipeUserState, StoredRecipe
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
@@ -54,7 +55,11 @@ async def get_recipe(
         return recipe
     A view changes no button state, so no record_action and no rebuild.
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    recipe = await repo.get_recipe(uid, recipe_id)
+    if recipe is None:
+        raise HTTPException(404, "not_found")
+    await events.add_event(new_event(uid, "view", recipe))
+    return recipe
 
 
 # Save is modelled as a resource you PUT (create) or DELETE, rather than a toggle,
@@ -76,7 +81,10 @@ async def save_recipe(
         state = await record_action(uid, recipe_id, "save", repo, events)
         None → raise HTTPException(404, "not_found"); else return state.
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    state = await record_action(uid, recipe_id, "save", repo, events)
+    if state is None:
+        raise HTTPException(404, "not_found")
+    return state
 
 
 @router.delete("/{recipe_id}/save", responses=errors(401, 404))
@@ -93,4 +101,7 @@ async def unsave_recipe(
 
     To implement (Slice 3, step 5): same as save_recipe with "unsave".
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    state = await record_action(uid, recipe_id, "unsave", repo, events)
+    if state is None:
+        raise HTTPException(404, "not_found")
+    return state

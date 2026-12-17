@@ -78,7 +78,8 @@ class ChatRepo:
         fields, it IS the document id). Because the path contains the uid, another
         user's recipe id also gives None, and the route turns that into a 404.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        snap = await self._recipes(uid).document(recipe_id).get()
+        return StoredRecipe(id=snap.id, **snap.to_dict()) if snap.exists else None
 
     async def set_user_state(self, uid: str, recipe_id: str, state: RecipeUserState) -> None:
         """Overwrite only the recipe's `user_state` field (Slice 3, step 2).
@@ -88,7 +89,7 @@ class ChatRepo:
         metadata) alone; `set` would replace the whole document. `update` raises
         NotFound if the document is missing; callers check it exists first.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        await self._recipes(uid).document(recipe_id).update({"user_state": state.model_dump()})
 
 
 class EventRepo:
@@ -120,7 +121,7 @@ class EventRepo:
         `event_id` inside the fields too (don't exclude it): an exported events table
         needs it as a column.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        await self._events().document(event.event_id).set(event.model_dump())
 
     async def list_events(self, uid: str) -> list[Event]:
         """All of one user's events, oldest first (Slice 3, step 2).
@@ -132,7 +133,9 @@ class EventRepo:
         composite index in Firestore, which we'd have to create and deploy. A
         user's events fit in memory easily at pilot scale.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        query = self._events().where(filter=FieldFilter("uid", "==", uid))
+        events = [Event.model_validate(d.to_dict()) async for d in query.stream()]
+        return sorted(events, key=lambda e: e.ts)
 
     # --- derived features ---
     async def get_features(self, uid: str) -> UserFeatures | None:
@@ -141,7 +144,8 @@ class EventRepo:
         Same pattern as ProfileRepo.get_profile: `.get()`, then
         `UserFeatures.model_validate(snap.to_dict())` if it exists.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        snap = await self._features().document(uid).get()
+        return UserFeatures.model_validate(snap.to_dict()) if snap.exists else None
 
     async def put_features(self, features: UserFeatures) -> None:
         """Replace user_features/{features.uid} with this one (Slice 3, step 2).
@@ -149,7 +153,7 @@ class EventRepo:
         `.set(features.model_dump())`: a full replace on purpose, because the
         document is always recomputed whole from the events.
         """
-        raise NotImplementedError("Slice 3, step 2")
+        await self._features().document(features.uid).set(features.model_dump())
 
 class ProfileRepo:
     def __init__(self, client: firestore.AsyncClient):

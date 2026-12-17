@@ -68,11 +68,15 @@ async def get_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> ChatD
     messages become recipe cards.
     Backend: reads the chat and its messages. Unknown id or another user's chat → 404.
     """
-    # TODO Slice 3, step 5: a recipe message holds a COPY of the recipe as it was
-    # generated, so its user_state is stale once a button was tapped. Before
-    # returning, replace each recipe message's `content.recipe.user_state` with the
-    # one from `await repo.get_recipe(uid, <that recipe's id>)` (skip if None).
-    return ChatDetail(chat=chat, messages=await repo.list_messages(uid, chat.id))
+    # A recipe message holds a COPY of the recipe as it was generated, so its
+    # user_state is stale once a button was tapped: refresh it from the recipe doc.
+    messages = await repo.list_messages(uid, chat.id)
+    for m in messages:
+        if m.content.kind == "recipe":
+            fresh = await repo.get_recipe(uid, m.content.recipe.id)
+            if fresh:
+                m.content.recipe.user_state = fresh.user_state
+    return ChatDetail(chat=chat, messages=messages)
 
 
 @router.post(

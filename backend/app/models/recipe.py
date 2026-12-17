@@ -136,30 +136,76 @@ class RecipeUserState(BaseModel):
     rating: Literal["up", "down"] | None = None
 
     def apply(self, event_type: EventType, ts: datetime) -> "RecipeUserState":
-        """The state after one more event: the "reducer" of the event log (Slice 3, step 1).
+        """Work out the card's new button state after one button tap (Slice 3, step 1).
 
-        Like a LangGraph reducer: (old state, update) -> new state. Two callers use it
-        and must get the same answer:
-        - events.record_action(): a button was tapped → new user_state for the card.
-        - features.compute_features(): replays ALL of a recipe's events, oldest first,
-          starting from RecipeUserState(), to rebuild "what is true now" from the log.
+        IN ONE SENTENCE
+            `self` is how the four buttons look now; `event_type` is what the user just
+            did; return how the four buttons should look afterwards.
 
-        Rules:
-        - "save":   saved=True, saved_at=ts. Already saved → return it unchanged (keep
-                    the first saved_at), so a retried PUT changes nothing.
-        - "unsave": saved=False, saved_at=None.
-        - "cooked": flip `cooked` (tapping "I cooked it" again undoes it).
-        - "thumbs_up":   rating="up", or None if it already was "up" (toggle off).
-        - "thumbs_down": rating="down", or None if it already was "down". Going from
-                         "up" to "down" in one tap is fine: the new rating replaces it.
-        - anything else (impression, view, swap, regenerate, dismiss): unchanged.
+        INPUTS
+            self        the current state, e.g. RecipeUserState(saved=False, cooked=False,
+                        rating="up")  (👍 is lit, nothing else)
+            event_type  what happened: "save", "unsave", "cooked", "thumbs_up",
+                        "thumbs_down", or something that isn't a button ("impression",
+                        "view", "swap", "regenerate", "dismiss")
+            ts          when it happened (a datetime). Only used for saved_at.
 
-        Never change `self`: return a new object with `self.model_copy(update={...})`.
-        Pure: no Firestore, no clock (`ts` is passed in), so tests can call it directly.
+        OUTPUT
+            A RecipeUserState: the state after the tap. Nothing else: no Firestore, no
+            HTTP, no printing. The caller decides what to do with it.
 
-        Tests: tests/unit/test_user_state.py
+        WHAT TO DO, per event_type (self = before, return value = after)
+            "save"         already saved?  → return self unchanged (keeps the first saved_at)
+                           else            → saved=True, saved_at=ts
+            "unsave"       → saved=False, saved_at=None
+            "cooked"       → cooked = not self.cooked        (tap again = undo)
+            "thumbs_up"    rating was "up"?   → rating=None  (tap again = undo)
+                           else               → rating="up"  (also replaces "down")
+            "thumbs_down"  rating was "down"? → rating=None
+                           else               → rating="down"
+            anything else  → return self unchanged
+            Fields not mentioned stay as they were.
+
+        HOW TO RETURN A CHANGED STATE
+            Don't assign to self (no `self.saved = True`). Make a copy with the changes:
+                return self.model_copy(update={"saved": False, "saved_at": None})
+            Why: record_action compares the result with the old state
+            (`new != recipe.user_state`) to decide whether to write to Firestore. If you
+            changed self, old and new would be the same object and always look equal.
+
+        EXAMPLES (= the tests in tests/unit/test_user_state.py)
+            RecipeUserState().apply("save", T0)                → saved=True, saved_at=T0
+            ...that.apply("save", T1)                          → unchanged, saved_at still T0
+            RecipeUserState(rating="up").apply("thumbs_up", T) → rating=None
+            RecipeUserState(rating="up").apply("thumbs_down", T) → rating="down"
+            RecipeUserState(cooked=True).apply("cooked", T)    → cooked=False
+            any state .apply("view", T)                        → equal to the input
+
+        WHERE IT'S CALLED (you write those callers later)
+            1. events.record_action (step 5), once per tap:
+                 POST /feedback → post_feedback → record_action →
+                 new = recipe.user_state.apply("thumbs_up", now) → saved to Firestore →
+                 returned to the browser as JSON → the card redraws its buttons.
+            2. features.compute_features (step 4), to recount from the event log:
+                 state = RecipeUserState()
+                 for e in that recipe's events, oldest first:
+                     state = state.apply(e.type, e.ts)
+               which gives "what's true now" for scoring. That's why ts is passed in,
+               not datetime.now(): a replayed old save keeps its real time.
         """
-        raise NotImplementedError("Slice 3, step 1")
+        if event_type == "save":
+            if self.saved:
+                return self  # keep the first saved_at
+            return self.model_copy(update={"saved": True, "saved_at": ts})
+        if event_type == "unsave":
+            return self.model_copy(update={"saved": False, "saved_at": None})
+        if event_type == "cooked":
+            return self.model_copy(update={"cooked": not self.cooked})  # tap again = undo
+        if event_type == "thumbs_up":
+            return self.model_copy(update={"rating": None if self.rating == "up" else "up"})
+        if event_type == "thumbs_down":
+            return self.model_copy(update={"rating": None if self.rating == "down" else "down"})
+        return self  # impression, view, swap, regenerate, dismiss: no button changes
 
 
 class StoredRecipe(BaseModel):

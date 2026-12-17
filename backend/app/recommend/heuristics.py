@@ -21,7 +21,13 @@ def hard_filter(candidates: list[StoredRecipe], profile: UserProfile | None) -> 
     This is a cheap pre-filter on what the recipe DECLARES. It is not the safety
     check: safety/allergens.py (Step D) re-checks every ingredient in code.
     """
-    raise NotImplementedError("Slice 3, step 6")
+    if profile is None:
+        return candidates
+    allergens = set(profile.hard.allergens)
+    rules = set(profile.hard.dietary_rules)
+    return [c for c in candidates
+            if not allergens & set(c.recipe.allergens_present)
+            and rules <= set(c.recipe.dietary_tags)]
 
 
 class PassThroughRanker:
@@ -32,7 +38,7 @@ class PassThroughRanker:
     def rank(self, candidates: list[StoredRecipe], features: UserFeatures | None) -> list[StoredRecipe]:
         """Return a NEW list with the same items in the same order (`list(candidates)`),
         so a caller sorting the result can't change the caller's list."""
-        raise NotImplementedError("Slice 3, step 6")
+        return list(candidates)
 
 
 class HeuristicRanker:
@@ -48,7 +54,14 @@ class HeuristicRanker:
             recipe.main_ingredient_ids (0.0 if it has none)
           - 1.0 if any of its main ingredients is in features.rejected_ingredients
         """
-        raise NotImplementedError("Slice 3, step 6")
+        r = candidate.recipe
+        score = features.cuisine_scores.get(r.cuisine_id, 0.0)
+        mains = r.main_ingredient_ids
+        if mains:
+            score += sum(features.ingredient_scores.get(i, 0.0) for i in mains) / len(mains)
+        if set(mains) & set(features.rejected_ingredients):
+            score -= 1.0
+        return score
 
     def rank(self, candidates: list[StoredRecipe], features: UserFeatures | None) -> list[StoredRecipe]:
         """Highest score first. No features (new user) → keep the original order.
@@ -56,4 +69,6 @@ class HeuristicRanker:
         `sorted(candidates, key=lambda c: self.score(c, features), reverse=True)`.
         Python's sort is stable, so equal scores keep the source's order.
         """
-        raise NotImplementedError("Slice 3, step 6")
+        if features is None:
+            return list(candidates)
+        return sorted(candidates, key=lambda c: self.score(c, features), reverse=True)

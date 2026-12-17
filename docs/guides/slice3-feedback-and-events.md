@@ -6,6 +6,28 @@ Spec: HANDOFF §5 (layers 2 + 3, Event), §6 ("Recommendation pipeline", "Feedba
 
 **Every stub is already in place** with its final signature and a docstring that says exactly what to do; each one raises `NotImplementedError("Slice 3, step N")` (or returns 501 for routes) until you fill it in. Search the code for `Slice 3, step` to find them all. Tests for the pure functions are written and fail until you implement them.
 
+### Your to-do list (what you actually type)
+"Fill in" = delete the `raise NotImplementedError(...)` (or `raise HTTPException(501, ...)`) line and write the body the docstring describes. Each step is small: roughly 3 to 30 lines.
+
+| Step | File → what you write | Done when |
+|---|---|---|
+| **1** | `models/recipe.py` `RecipeUserState.apply`: an `if/elif` on `event_type`, each branch `return self.model_copy(update={...})` (or `return self`). ~15 lines | `pytest tests/unit/test_user_state.py` → 8 pass |
+| **2a** | `databases/firebase.py` `ChatRepo.get_recipe` (copy `get_chat`'s 2 lines), `set_user_state` (1 line of `.update`) | (checked in step 5) |
+| **2b** | Same file, `EventRepo`: `add_event` (1 line), `list_events` (query + loop + sort, ~4), `get_features` (2), `put_features` (1) | (checked in step 5) |
+| **2c** | `main.py`, 3 small edits: import `EventRepo` next to `ChatRepo`; `Main.__init__` gets `events: EventRepo \| None = None` + `self.events = events`; `lifespan` gets `app.state.events = EventRepo(client)` and passes `events=app.state.events` to `Main(...)` | `uv run fastapi dev app/main.py` starts |
+| **3** | `events.py` `item_features` (return a dict of 7 keys), `new_event` (return `Event(...)` with 11 fields) | `pytest tests/unit/test_events.py` → 4 pass |
+| **4** | `features.py` `item_score` (~8 lines), `compute_features` (~25, the biggest piece), `rebuild` (3) | `pytest tests/unit/test_features.py` → all but the 2 `test_summary_*` pass |
+| **5a** | `events.py` `record_action`: the 6 numbered lines from its docstring | (checked below) |
+| **5b** | `routers/recipes.py` `get_recipe`, `save_recipe`, `unsave_recipe`; `routers/feedback.py` `post_feedback`: 3–4 lines each, copied from the docstrings. Add `from backend.app.events import new_event, record_action` at the top of each router | the `/docs` checks in section 5 |
+| **5c** | `main.py` `handle_message`: uncomment the impression TODO; import `new_event` | an `impression` doc appears after a generation |
+| **5d** | `routers/chats.py` `get_chat`: loop over messages, refresh each recipe's `user_state` (~5 lines) | `GET /chats/{id}` shows the current buttons |
+| **6** | `recommend/heuristics.py`: `hard_filter`, `PassThroughRanker.rank`, `HeuristicRanker.score` + `rank`. Independent of 1–5: do it whenever | `pytest tests/unit/recommend` → 6 pass |
+| **7** | `features.py` `features_summary` (~10); `profile_context.py`: the import + uncomment the TODO; `main.py` `load_profile_context`: also fetch features and pass them on | all Slice 3 tests pass; the chat question in section 7 |
+| **8** | Nothing: tell Claude steps 1–5 are done; Claude writes the buttons | buttons keep their state after a reload |
+| **9** | Redeploy (same command as step2c), tap a button in production | an event in the Firestore console |
+
+Order: 1 → 2 → 3 → 4 are building blocks, and 5 wires them into endpoints (it can't work until 1–4 do). 6 stands alone. 7 needs 4. Steps 1, 3, 4, 6 and 7 are pure Python with tests; 2 and 5 touch Firestore and are checked by hand in `/docs` + the console.
+
 ---
 
 ## 0. How it works
@@ -79,11 +101,11 @@ For each recipe the user has events for: replay its events → final state → `
 ---
 
 ## 1. The reducer: `RecipeUserState.apply`
-[models/recipe.py](../../backend/app/models/recipe.py) (search `Slice 3, step 1`). Pure Python, your home ground; the rules are in the docstring.
+**What you write:** the body of `apply` in [models/recipe.py](../../backend/app/models/recipe.py) (search `Slice 3, step 1`). **The docstring has the rules and what to write.**
 
-Why `model_copy(update=...)` and not `self.saved = True`: the rebuild replays a chain `s = s.apply(...)`; if `apply` changed `self`, the "old" state anywhere else (e.g. `recipe.user_state` in `record_action`, which is compared to the new one in step 5) would silently change too.
+**What it's for:** the four buttons on a recipe card (Save, cooked, 👍, 👎) are `RecipeUserState`. `apply` answers "the buttons were in state X, the user tapped Y: what's the new state?" (👍 twice turns it off, Save twice keeps the first `saved_at`, ...). The route in step 5 calls it once per tap; the rebuild in step 4 replays a recipe's whole event history through it, starting from blank. One function, so the two can't disagree.
 
-**Check:** `uv run pytest tests/unit/test_user_state.py -v` → 8 pass.
+**Check:** `uv run pytest tests/unit/test_user_state.py -v` → 8 pass. Nothing visible in the app yet (the route comes in step 5).
 
 ## 2. Firestore layer + wiring
 **a. `ChatRepo.get_recipe`, `set_user_state`** in [databases/firebase.py](../../backend/app/databases/firebase.py): same patterns as `get_chat` / `get_profile`. New here: `.update({...})` changes only the named fields; `.set(...)` replaces the whole document.

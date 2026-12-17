@@ -50,7 +50,16 @@ def item_features(recipe: Recipe) -> dict[str, Any]:
 
     Only plain types (str/int/list) so Firestore can store it.
     """
-    raise NotImplementedError("Slice 3, step 3")
+    ids = [i.ingredient_id for i in recipe.ingredients if i.ingredient_id is not None]
+    return {
+        "cuisine_id": recipe.cuisine_id,
+        "main_ingredient_ids": list(recipe.main_ingredient_ids),
+        "ingredient_ids": list(dict.fromkeys(ids)),  # dedupe, keep first-seen order
+        "total_minutes": recipe.prep_minutes + recipe.cook_minutes,
+        "spice_level": recipe.spice_level,
+        "difficulty": recipe.difficulty,
+        "dietary_tags": list(recipe.dietary_tags),
+    }
 
 
 def new_event(
@@ -79,7 +88,19 @@ def new_event(
     The keyword-only `*` means callers must write `position=0`, not a bare 0: with
     this many optional arguments that prevents mix-ups.
     """
-    raise NotImplementedError("Slice 3, step 3")
+    return Event(
+        event_id=uuid.uuid4().hex,
+        uid=uid,
+        ts=now or datetime.now(UTC),
+        type=event_type,
+        item_type="recipe",
+        item_id=recipe.id,
+        item_features=item_features(recipe.recipe),
+        context=context or {},
+        request_id=request_id,
+        source=source,
+        position=position,
+    )
 
 
 async def record_action(
@@ -118,4 +139,14 @@ async def record_action(
     Run may throttle the CPU once a response is sent, and a rebuild takes
     milliseconds at pilot scale.
     """
-    raise NotImplementedError("Slice 3, step 5")
+    recipe = await repo.get_recipe(uid, recipe_id)
+    if recipe is None:
+        return None
+    event = new_event(uid, event_type, recipe,
+                      context={"detail": detail} if detail else None)
+    await events.add_event(event)  # the log first: it's the truth
+    state = recipe.user_state.apply(event_type, event.ts)
+    if state != recipe.user_state:  # a repeat save or a swap changes nothing
+        await repo.set_user_state(uid, recipe_id, state)
+        await features.rebuild(uid, events)
+    return state

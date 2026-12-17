@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException
 
 from backend.app.auth import CurrentUser
 from backend.app.deps import EventsDep, RepoDep
-from backend.app.errors import NOT_IMPLEMENTED, errors
+from backend.app.errors import errors
+from backend.app.events import record_action
 from backend.app.models import FeedbackRequest, RecipeUserState
 
 router = APIRouter(tags=["feedback"])
@@ -30,4 +31,14 @@ async def post_feedback(
                                     detail=body.detail)        # from backend.app.events
         None → raise HTTPException(404, "not_found"); else return state.
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    state = await record_action(
+            uid=uid, 
+            recipe_id=body.item_id, 
+            event_type=body.type, 
+            repo=repo, 
+            events=events, 
+            detail=body.detail
+        )
+    if state is None:
+        raise HTTPException(404, "not_found")
+    return state

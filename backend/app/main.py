@@ -50,7 +50,8 @@ from backend.app.agents.memory.tools import MemoryTools
 from backend.app.profile_context import build_profile_context
 from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
-from backend.app.databases.firebase import ChatRepo, ProfileRepo
+from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo
+from backend.app.events import new_event
 
 from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
@@ -92,13 +93,12 @@ class Main:
     """
 
     def __init__(self, repo: ChatRepo | None = None, profiles: ProfileRepo | None = None,
-                 sessions: BaseSessionService | None = None):
+                 sessions: BaseSessionService | None = None, events: EventRepo | None = None):
         # Both repos are optional so tests and scripts can build a Main without
         # Firestore (run_agent and build_trace don't need them; handle_message does).
         self.repo = repo
         self.profiles = profiles
-        # TODO Slice 3, step 2: add `events: EventRepo | None = None` to the
-        # parameters above and store it here: self.events = events
+        self.events = events  # event log + learned features (Slice 3); optional like the repos
         # One shared in-memory store; each request deletes its own session, so it
         # doesn't grow. Pass another service in tests if needed.
         self.sessions = sessions or InMemorySessionService()
@@ -147,11 +147,12 @@ class Main:
             if is_recipe:
                 yield StatusEvent(stage="saving")
                 await self.repo.save_recipe(uid, content.recipe)
-                # TODO Slice 3, step 5: log an `impression` (the card is about to be
-                # shown), if self.events is set:
-                #   await self.events.add_event(new_event(
-                #       uid, "impression", content.recipe, request_id=trace.request_id,
-                #       position=0, context={"request_text": body.text}))
+                # Log an `impression`: the card is about to be shown. Without these,
+                # "saw it and didn't care" looks the same as "never saw it".
+                if self.events:
+                    await self.events.add_event(new_event(
+                        uid, "impression", content.recipe, request_id=trace.request_id,
+                        position=0, context={"request_text": body.text}))
             assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
             await self.repo.touch_chat(
                 uid, chat.id,
@@ -171,11 +172,13 @@ class Main:
         a note saved during this request shows up in the prompt from the next message."""
         if self.profiles is None:
             return DEV_PROFILE
-        profile, entries = await asyncio.gather(  # two independent reads, in parallel
-            self.profiles.get_profile(uid), self.profiles.list_memories(uid))
-        # TODO Slice 3, step 7: also read the learned features (None if self.events
-        # is None) and pass them on: build_profile_context(profile, entries, uid, features)
-        return build_profile_context(profile, entries, uid)
+        async def no_features():
+            return None
+
+        profile, entries, features = await asyncio.gather(  # independent reads, in parallel
+            self.profiles.get_profile(uid), self.profiles.list_memories(uid),
+            self.events.get_features(uid) if self.events else no_features())
+        return build_profile_context(profile, entries, uid, features)
 
     def to_message_content(self, reply: AgentReply, chat_id: str, prompt: str,
                            trace: AgentTrace) -> MessageContent:
@@ -317,8 +320,7 @@ async def lifespan(app: FastAPI):
     client = firestore.AsyncClient()
     app.state.repo = ChatRepo(client)
     app.state.profiles = ProfileRepo(client)
-    # TODO Slice 3, step 2: app.state.events = EventRepo(client), and pass
-    # events=app.state.events to Main(...) below.
+    app.state.events = EventRepo(client)
 
     # Cloud Trace: export ADK's spans to Google Cloud. Off locally; on in production
     # via ENABLE_CLOUD_TRACE in infra/cloudrun-env.yaml. Message content in spans is
@@ -328,7 +330,8 @@ async def lifespan(app: FastAPI):
         from google.adk.telemetry.setup import maybe_set_otel_providers
         maybe_set_otel_providers([google_cloud.get_gcp_exporters(enable_cloud_tracing=True)])
 
-    app.state.main = Main(repo=app.state.repo, profiles=app.state.profiles)
+    app.state.main = Main(repo=app.state.repo, profiles=app.state.profiles,
+                          events=app.state.events)
     yield
     # Runs once at shutdown.
     await app.state.main.close()

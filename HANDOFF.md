@@ -138,7 +138,7 @@ Rules:
 ```python
 class Event(BaseModel):
     event_id: str; uid: str; ts: datetime
-    type: Literal["impression", "view", "save", "cooked", "thumbs_up", "thumbs_down", "swap", "regenerate", "dismiss"]
+    type: Literal["impression", "view", "save", "unsave", "cooked", "thumbs_up", "thumbs_down", "swap", "regenerate", "dismiss"]
     item_type: Literal["recipe", "restaurant"]   # restaurant reserved
     item_id: str
     item_features: dict      # snapshot: cuisine_id, ingredient_ids, minutes, spice, difficulty
