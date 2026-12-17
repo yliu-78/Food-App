@@ -1,7 +1,8 @@
 // One recipe, built from the structured fields. A component is a function: it
 // takes "props" (its arguments) and returns what to show.
-import type { Ingredient, Recipe } from "@/lib/api";
+import type { Ingredient, Recipe, RecipeUserState } from "@/lib/api";
 import Markdown from "./Markdown";
+import RecipeActions from "./RecipeActions";
 
 // Same wording rules as ingredient_line() in backend/app/recipe_markdown.py.
 function ingredientLine(i: Ingredient): string {
@@ -11,7 +12,11 @@ function ingredientLine(i: Ingredient): string {
   return i.notes ? `${line} (${i.notes})` : line;
 }
 
-export default function RecipeCard({ recipe }: { recipe: Recipe }) {
+// `recipeId` + `userState` come from the StoredRecipe around the recipe (the
+// buttons need the Firestore id, which the Recipe itself doesn't carry).
+type Props = { recipe: Recipe; recipeId: string; userState: RecipeUserState };
+
+export default function RecipeCard({ recipe, recipeId, userState }: Props) {
   return (
     <article className="space-y-3 rounded-lg border p-4">
       <h2 className="text-xl font-bold">{recipe.title}</h2>
@@ -67,6 +72,8 @@ export default function RecipeCard({ recipe }: { recipe: Recipe }) {
           </ul>
         </section>
       )}
+
+      <RecipeActions recipeId={recipeId} initialState={userState} />
     </article>
   );
 }

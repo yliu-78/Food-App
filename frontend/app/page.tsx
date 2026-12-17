@@ -197,7 +197,11 @@ export default function Home() {
             ) : (
               <>
                 <Markdown>{content.message}</Markdown>
-                <RecipeCard recipe={content.recipe.recipe} />
+                <RecipeCard
+                  recipe={content.recipe.recipe}
+                  recipeId={content.recipe.id}
+                  userState={content.recipe.user_state}
+                />
                 {/* Tweak chips: clicking one fills the box; press Send to apply it. */}
                 <div className="flex flex-wrap gap-2">
                   {content.recipe.recipe.suggested_tweaks.map((tweak) => (

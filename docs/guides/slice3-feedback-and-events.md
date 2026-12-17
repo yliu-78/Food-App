@@ -191,7 +191,9 @@ Honest scope note: one chat message makes **one** recipe, so nothing calls these
 ## 8. Frontend buttons (Claude)
 On `RecipeCard`: Save/Saved, "I cooked it", 👍 👎, each drawn from `recipe.user_state`; tapping calls `PUT`/`DELETE /recipes/{id}/save` or `POST /feedback` (new functions in `lib/api.ts`) and redraws from the returned `RecipeUserState`. Explainer added to `docs/learning/`. Done after steps 1–5, since it needs the working endpoints.
 
-**Check:** in the browser, tap each button; reload the chat page; the buttons keep their state (that's step 5d).
+**Done 2026-12-17:** `components/RecipeActions.tsx` (new), `RecipeCard.tsx`, `page.tsx`, `lib/api.ts` (`setSaved`, `sendFeedback`); explainer [learning/recipe-buttons.md](../learning/recipe-buttons.md).
+
+**Check:** in the browser, tap each button; each redraws from the server's reply. The page can't reopen an old chat yet (Slice 1 leftover: chat list/sidebar), so check persistence with `GET /chats/{chat_id}` in `/docs` (that's step 5d).
 
 ## 9. Deploy and close
 Redeploy the backend with the same `gcloud run deploy food-app-backend …` command as in [step2c-deploy.md](step2c-deploy.md) (no new env vars or IAM roles: the service account already has Datastore User). Then tap a button in production and look for the event in the console. Update `docs/progress.md`.

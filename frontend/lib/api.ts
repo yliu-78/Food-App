@@ -29,12 +29,19 @@ export type Recipe = {
   substitutions: string[];
   suggested_tweaks: string[];
 };
+// The card's buttons (Slice 3). Mirrors RecipeUserState in backend/app/models/recipe.py.
+export type RecipeUserState = {
+  saved: boolean;
+  saved_at: string | null; // ISO datetime string: JSON has no date type
+  cooked: boolean;
+  rating: "up" | "down" | null;
+};
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content:
     | { kind: "text"; text: string }
-    | { kind: "recipe"; message: string; recipe: { id: string; recipe: Recipe } };
+    | { kind: "recipe"; message: string; recipe: { id: string; recipe: Recipe; user_state: RecipeUserState } };
 };
 export type Stage = "researching" | "writing" | "checking_allergens" | "saving";
 // A union told apart by `type`: inside `if (event.type === "thinking")`,
@@ -127,6 +134,32 @@ export async function putProfile(profile: ProfileUpdate): Promise<UserProfile> {
     method: "PUT",
     headers: { ...(await authHeader()), "Content-Type": "application/json" },
     body: JSON.stringify(profile),
+  });
+  await failIfNotOk(res);
+  return res.json();
+}
+
+// ---- Recipe buttons (Slice 3). Each call returns the card's new button state. ----
+
+/** PUT /recipes/{id}/save (Save) or DELETE /recipes/{id}/save (Saved → unsave). */
+export async function setSaved(recipeId: string, saved: boolean): Promise<RecipeUserState> {
+  const res = await fetch(`${API_URL}/recipes/${recipeId}/save`, {
+    method: saved ? "PUT" : "DELETE",
+    headers: await authHeader(),
+  });
+  await failIfNotOk(res);
+  return res.json();
+}
+
+/** POST /feedback: 👍, 👎 or "I cooked it". Sending the same one again undoes it. */
+export async function sendFeedback(
+  recipeId: string,
+  type: "thumbs_up" | "thumbs_down" | "cooked",
+): Promise<RecipeUserState> {
+  const res = await fetch(`${API_URL}/feedback`, {
+    method: "POST",
+    headers: { ...(await authHeader()), "Content-Type": "application/json" },
+    body: JSON.stringify({ item_id: recipeId, type }),
   });
   await failIfNotOk(res);
   return res.json();

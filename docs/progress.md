@@ -7,27 +7,31 @@ HANDOFF.md is the **spec**; this file is the **state**. History, older decisions
 ## Status (2026-12-15, committed up to `8c3a64b`)
 - **Backend live** on Cloud Run: `https://food-app-backend-277585231666.europe-west2.run.app` (rev `00002`, env `infra/cloudrun-env.yaml`). Frontend not deployed.
 - **Done:** minimal agent + API wiring; Slice 1 streaming (recipe ≈ 39 s, text ≈ 5 s); memory tools + `build_profile_context()`; flexible recipe (code); Slice 2 code (routes + onboarding form + `/me` redirect).
-- **Slice 3 backend done** (Claude, steps 1–7, loose TDD): reducer, `EventRepo`, events/impressions, `features.rebuild`, routes, heuristics, features summary in the prompt. Not yet checked against real Firestore (guide §5 checks).
+- **Slice 3 done except redeploy:** backend steps 1–7 checked against real Firestore by user (§5); events under `users/{uid}/events`, old data deleted; step 8 card buttons written by Claude (type-checks; browser try-out pending).
 - **Tests:** 94 pass, 4 stale in `test_api.py` (fixed by B4).
 - **Not started:** `config.py`, `safety/`, evals.
 
-**Loose ends:** `scratch/try_main.py:39` top-level `await`; no `logging.basicConfig` in `main.py` (`agent_run` summary never prints); `handle_message` sends no chat history (Slice 4); repo cleanup (committed `__pycache__`, `backend/__init__.py`, root `scratch.py`); stray `...` in `ProfileRepo.add_memory`, unused `aggregate_to_doc`, placeholder `routers/memories.py`.
+**Loose ends:** `scratch/try_main.py:39` top-level `await`; repo cleanup (committed `__pycache__`, `backend/__init__.py`, root `scratch.py`); stray `...` in `ProfileRepo.add_memory`, unused `aggregate_to_doc`, placeholder `routers/memories.py`.
 **Local env:** Norton needs the CA bundle (see [learning/gcp-setup-cheatsheet.md](learning/gcp-setup-cheatsheet.md)); OneDrive needs `UV_LINK_MODE=copy` (if "Access is denied", delete `.venv` and resync).
 
 ## Next steps
 **Step 2 deploy** ([guides/step2c-deploy.md](guides/step2c-deploy.md)): B4 `/healthz` → `/health` + tests + redeploy → C1 URL in `apphosting.yaml` → C2 App Hosting `food-app-web` → C3 authorized domains + `CORS_ORIGINS` → D phone test + Firestore/logs/Trace check.
 
 **Slice 2** ([guides/slice2-profile.md](guides/slice2-profile.md)): browser try-out, step 6 (profile changes recipe), deploy.
-**Slice 3** ([guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md)): user runs the §5/§7 checks in `/docs` + Firestore console; Claude does step 8 (card buttons); step 9 redeploy.
-**Events per user** ([guides/events-per-user.md](guides/events-per-user.md)): code + docs done; user deletes old top-level `events` + `user_features/dev-user` in the console, then the §4 checks.
+**Slice 3** ([guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md)): try the buttons in the browser ([learning/recipe-buttons.md](learning/recipe-buttons.md) "Checking it yourself"); step 9 redeploy + tap in production.
 **Slice 1 leftovers:** `GET /chats` + sidebar, `MOCK_LLM`, generated TS types.
 
 **Make the agent good (before ~18 Dec):**
 1. Memory checks 2 + 3 (guide 1D); `DataExport.memories`; `max_length` on `MemoryEntry`.
 2. Real-model run of the flexible recipe.
 3. `sources` from grounding; save `AgentTrace` to `runs/`; `config.py`; `ErrorResponse` handlers.
-4. `tests/test_allergens.py` **first**, then `safety/allergens.py`.
-5. `evals/` + runner; latency and cost per recipe.
+4. `tests/test_allergens.py` **first**, then `safety/allergens.py`. ← **in progress**
+5. Hardening gaps (found 2026-12-17):
+   - **Chat history as context:** `handle_message` loads the last few messages and passes them to the agent (moved up from Slice 4; tweaks need it).
+   - **Firestore rules:** `infra/firestore.rules` denying all client access (HANDOFF §9; file doesn't exist yet) + deploy them.
+   - **Input limits:** `max_length` on `about_me` and the profile lists (they go into every prompt).
+   - **Logging:** `logging.basicConfig` in `main.py` so the `agent_run` summary reaches Cloud Logging (before Step 2 check D).
+6. `evals/` + runner; latency and cost per recipe.
 
 Then Slices 4–5 (HANDOFF §11). **Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
 
@@ -50,8 +54,9 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Event written before `user_state`; rebuild awaited in the request | Log is the truth; Cloud Run throttles CPU after response |
 | Events at `users/{uid}/events` (not top-level); pooled via `collection_group("events")`; `list_events` orders by `ts` in Firestore | Per-user reads/deletes, no composite index; same pooled export for training |
 | `GET /chats/{id}` refreshes each recipe message's `user_state` | Messages hold a generation-time copy |
+| Prompt injection: no filter for the pilot; defence is the design (safety checks in code, tools scoped to the user's own data, `uid` from the token, `sources` system-owned). Model Armor after the pilot | Worst case is an odd recipe for that user only; Model Armor is paid |
 
 ## Log (last 3)
+- **2026-12-17:** Plan review of chat history / security / monitoring: gaps added as "Make the agent good" item 5 (chat history moved up from Slice 4, Firestore rules, input limits, logging); prompt-injection decision recorded.
+- **2026-12-17:** Slice 3 step 8: Save / cooked / 👍 👎 on the recipe card (`RecipeActions.tsx`, `setSaved`/`sendFeedback` in `lib/api.ts`), redraw from the server's `RecipeUserState`; explainer `learning/recipe-buttons.md`. User confirmed §5 checks + deleted old events.
 - **2026-12-17:** Event log moved to `users/{uid}/events` ([guides/events-per-user.md](guides/events-per-user.md)): `EventRepo` changed by user; docstrings, HANDOFF §5, feedback-flow.md, Slice 3 guide updated by Claude. Tests: 94 pass, same 4 stale `test_api.py`.
-- **2026-12-15:** Slice 3 backend steps 1–7 written by Claude (at user's request) test-first; new `tests/unit/test_feedback_flow.py` (record_action, impression, routes with fake repos).
-- **2026-12-15:** progress.md condensed again; previous version in `archive/progress-to-2026-12-15.md`.

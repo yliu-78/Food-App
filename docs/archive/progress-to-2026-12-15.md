@@ -95,6 +95,12 @@ Decisions already written into HANDOFF (stack, agent design, memory, flexible re
 
 ## Log (last few; older in the archive)
 
+### 2026-12-15: Slice 3 backend written (moved here from the newer progress.md)
+- Slice 3 backend steps 1–7 written by Claude (at user's request) test-first; new `tests/unit/test_feedback_flow.py` (record_action, impression, routes with fake repos).
+
+### 2026-12-15: progress.md condensed (moved here from the newer progress.md)
+- progress.md condensed again; previous version is this file.
+
 ### 2026-12-14: Slice 3 planned and stubbed (Claude)
 - [guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md). New stubs: `RecipeUserState.apply`, `ChatRepo.get_recipe`/`set_user_state`, `EventRepo`, `app/events.py`, `app/features.py`, `app/recommend/` (protocols done, heuristics stubbed); `models/features.py` `UserFeatures` + `EventsDep` done; route signatures final (501 until done); TODOs in `main.py`, `profile_context.py`, `chats.get_chat`.
 - 28 new tests (`test_user_state`, `test_events`, `test_features`, `recommend/test_heuristics`) fail with `NotImplementedError` until implemented; checked against a throwaway reference implementation.

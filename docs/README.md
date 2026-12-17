@@ -25,6 +25,7 @@
 - [onboarding-form.md](learning/onboarding-form.md): Slice 2's frontend: the `GET /me` redirect, file-based pages, `Link`/`useRouter`, form state (one object, never mutated, controlled inputs), required food rules, how to check and debug it.
 - [fastapi-request-flow.md](learning/fastapi-request-flow.md): how FastAPI starts, what `/docs` is, how a request's parameters get filled, the `send_message` → `handle_message` → agent flow, SSE streaming, and debugging.
 - [feedback-flow.md](learning/feedback-flow.md): one 👍 tap end to end (Slice 3): every function and Firestore read/write from the button to the redraw, and how it reaches the agent's prompt.
+- [recipe-buttons.md](learning/recipe-buttons.md): Slice 3's frontend: the Save / cooked / 👍 👎 buttons, from tap to `lib/api.ts` to redraw from the server's `RecipeUserState`; why no optimistic update; checking it in DevTools.
 - [tracing-and-cloud-trace.md](learning/tracing-and-cloud-trace.md): OpenTelemetry vocabulary (span, trace, provider, exporter), what ADK already traces, what the Cloud Trace setup in the deploy guide does, viewing traces in the console, trying it locally, debugging.
 - [uv-cheatsheet.md](learning/uv-cheatsheet.md): `uv` commands, the files it manages, gotchas.
 - [gcp-setup-cheatsheet.md](learning/gcp-setup-cheatsheet.md): how the Google Cloud setup was done, and the commands for checking it.

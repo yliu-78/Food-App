@@ -309,7 +309,7 @@ Principles: **reduce the biggest risk first** (agent quality + latency), **deplo
   | 1. Chat + recipe card | App shell + sidebar, `GET/POST /chats`, `GET /chats/{id}`, SSE progress (`stream_agent` yields status events then the result), recipe card (core + slots as markdown), recipe stored with metadata, `MOCK_LLM`, generated TS types | 8 Dec |
   | 2. Profile | Onboarding (incl. `about_me`), `GET /me`, `PUT /profile`, `GET /vocab`, `build_profile_context()` visibly changes output; memory tools + notes in context + memory evals | 8 Dec |
   | 3. Feedback & events | Event logger, impressions/views/saves, `POST /feedback` + save buttons + `user_state`, `features.rebuild()`, `recommend/` protocols + heuristics | 15 Dec |
-  | 4. Library | Saved page, profile edit (About me, view/delete memories), tweaks with chat history as context (`parent_recipe_id`), clear session, export / clear history / delete profile (all cover memories) | 15 Dec |
+  | 4. Library | Saved page, profile edit (About me, view/delete memories), tweaks as new versions (`parent_recipe_id`; chat history as context moved earlier, see progress.md), clear session, export / clear history / delete profile (all cover memories) | 15 Dec |
   | 5. Pilot-ready | Rate limit + "Recipes left today", budget alert, structured logging, PWA manifest, error page, **onboard pilots** | 18 Dec |
 
 - **Step 4: Pilot + freeze from ~18 Dec:** only critical fixes while away; feedback fixes, latency and cost review after the holiday.
