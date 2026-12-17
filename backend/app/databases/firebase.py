@@ -4,14 +4,13 @@ Layout (HANDOFF §5):
     users/{uid}/chats/{chat_id}                    Chat (without `id`: the doc id is the id)
     users/{uid}/chats/{chat_id}/messages/{msg_id}  ChatMessage (without `id`)
     users/{uid}/recipes/{recipe_id}                StoredRecipe (without `id`)
-    events/{event_id}                              Event (top-level; `uid` is a field)
+    users/{uid}/events/{event_id}                  Event (append-only; `uid` also kept as a field)
     user_features/{uid}                            UserFeatures
 """
 import uuid
 from datetime import UTC, datetime
 
 from google.cloud import firestore
-from google.cloud.firestore import FieldFilter
 
 from backend.app.models.profile import UserProfile, ProfileUpdate
 from backend.app.models.memory import MemoryEntry, MAX_MEMORIES
@@ -95,9 +94,12 @@ class ChatRepo:
 class EventRepo:
     """The event log and the features derived from it (HANDOFF §5, layers 2 and 3).
 
-        events/{event_id}     Event, top-level and append-only (one collection to
-                              export to BigQuery later). `uid` is a field, not a path.
-        user_features/{uid}   UserFeatures, rebuilt from events by features.rebuild().
+        users/{uid}/events/{event_id}  Event, append-only, one subcollection per user.
+                                       All users at once (training export, BigQuery):
+                                       db.collection_group("events"). So keep `uid`
+                                       and `event_id` as fields, and never use the
+                                       name `events` for any other collection.
+        user_features/{uid}            UserFeatures, rebuilt from events by features.rebuild().
 
     Only add, never update or delete events: "Clear activity history" / "Delete
     profile" (Slice 4) are the one exception and get their own method then.
@@ -107,8 +109,8 @@ class EventRepo:
         self.db = client
 
     # --- paths (references only, no network) ---
-    def _events(self):
-        return self.db.collection("events")
+    def _events(self, uid: str):
+        return self.db.collection("users").document(uid).collection("events")
 
     def _features(self):
         return self.db.collection("user_features")
@@ -121,21 +123,16 @@ class EventRepo:
         `event_id` inside the fields too (don't exclude it): an exported events table
         needs it as a column.
         """
-        await self._events().document(event.event_id).set(event.model_dump())
+        await self._events(event.uid).document(event.event_id).set(event.model_dump())
 
     async def list_events(self, uid: str) -> list[Event]:
         """All of one user's events, oldest first (Slice 3, step 2).
 
-        Query: `self._events().where(filter=FieldFilter("uid", "==", uid))`, then
-        `async for d in query.stream()` → `Event.model_validate(d.to_dict())`.
-        Sort by `ts` in Python (`sorted(..., key=lambda e: e.ts)`), NOT with
-        `.order_by("ts")`: a where on one field + order_by on another needs a
-        composite index in Firestore, which we'd have to create and deploy. A
-        user's events fit in memory easily at pilot scale.
+        The path already narrows to one user, so Firestore can order by `ts` with
+        its automatic single-field index (no composite index needed).
         """
-        query = self._events().where(filter=FieldFilter("uid", "==", uid))
-        events = [Event.model_validate(d.to_dict()) async for d in query.stream()]
-        return sorted(events, key=lambda e: e.ts)
+        query = self._events(uid).order_by("ts")
+        return [Event.model_validate(d.to_dict()) async for d in query.stream()]
 
     # --- derived features ---
     async def get_features(self, uid: str) -> UserFeatures | None:

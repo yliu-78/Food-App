@@ -68,7 +68,7 @@ infra/                    # setup.sh (APIs, SAs, IAM, secrets), firestore.rules,
 |---|---|---|---|
 | 1. Stated profile | What the user told us, **structured** | `users/{uid}` with `schema_version` | New optional fields |
 | 1b. Memory | Free text from user or agent | `about_me` on `users/{uid}` + `users/{uid}/memories/{id}` | Retrieval/summaries only if it outgrows the prompt |
-| 2. Event log | Everything the user did | Append-only `events` | Exported to BigQuery for training |
+| 2. Event log | Everything the user did | Append-only `users/{uid}/events` | Exported to BigQuery for training |
 | 3. Derived features | What we inferred | `user_features/{uid}`, **rebuilt from events** | Embeddings/model outputs, same slot |
 | 4. Profile view | What agents see | `build_profile_context(uid)` | Same function, richer inputs |
 
@@ -82,10 +82,10 @@ user_features/{uid}                # derived (3), rebuildable
 users/{uid}/recipes/{recipeId}     # every generated recipe + metadata + user_state; chat_id; parent_recipe_id for tweak versions
 users/{uid}/chats/{chatId}[/messages/{messageId}]
 users/{uid}/runs/{requestId}       # AgentTrace per run (planned)
-events/{eventId}                   # top-level, append-only (one collection to export)
+users/{uid}/events/{eventId}       # append-only (2); all users at once via collection_group("events")
 usage/{uid}_{yyyymmdd}             # daily generation counter
 ```
-Events stay out of the user doc (1 MiB doc cap).
+Events are a subcollection, so they don't count toward the user doc's 1 MiB cap. Each event keeps `uid` as a field, so a collection-group export gives the pooled training table; the name `events` is used for nothing else. Clients must never write to `users/{uid}/events` (backend only; see §9 rules).
 
 ### Vocabularies (`app/vocab/`)
 Every preference and recipe attribute uses a fixed-vocabulary ID (usable as a feature): allergens = UK 14 + `other`; diets (vegetarian, vegan, pescatarian, halal, kosher, gluten_free, dairy_free…); ~40 cuisines; ~300 canonical ingredients with a synonym map shared with the allergen checker. Unknown values → `other` and are logged so vocabularies can grow.

@@ -1,6 +1,6 @@
 """Event log (layer 2 in HANDOFF §5): everything the user did.
 
-Stored in the top-level `events` collection, append-only. The one exception is the
+Stored at users/{uid}/events/{event_id}, append-only. The one exception is the
 user's own data-and-privacy actions ("Clear activity history", "Delete profile"),
 which delete that user's events.
 

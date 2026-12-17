@@ -37,9 +37,9 @@ record_action
 | `new_event` (+ `item_features`) | Fill in the log entry; no Firestore | [events.py](../../backend/app/events.py) | 3 |
 | `add_event` | Write it to Firestore | [databases/firebase.py](../../backend/app/databases/firebase.py) `EventRepo` | 2 |
 
-Data: the recipe from job 0 → `new_event` → an `Event` → `add_event` → `events/{event_id}`.
+Data: the recipe from job 0 → `new_event` → an `Event` → `add_event` → `users/u1/events/{event_id}`.
 
-Where it lands: the **top-level** `events` collection (not under `users/u1/`), one document per event, so all users' events can be exported in one go later. That's why `uid` is a field, and reading one user's events means querying `where uid == "u1"`.
+Where it lands: the user's own `events` subcollection, `users/u1/events/`, one document per event. Reading one user's events is just reading that subcollection in `ts` order. All users' events can still be read in one go for a training export with `db.collection_group("events")`, which is why each event also keeps `uid` as a field. (Until 2026-12-17 events were a top-level collection; see [guides/events-per-user.md](../guides/events-per-user.md) for why they moved.)
 
 ### Inputs / outputs
 | Function | In | Out |
@@ -129,7 +129,7 @@ Data: `uid` → `list_events` → `list[Event]` → `compute_features` → `User
 | `put_features` | `UserFeatures` | nothing (writes) |
 
 ### How, in words
-- `list_events`: query `events` for this uid, turn each document into an `Event`, sort by time.
+- `list_events`: read `users/{uid}/events` ordered by time, turn each document into an `Event`.
 - `compute_features`: group events by recipe → replay each recipe's events through `apply` from a blank state → score the final state → shrink it by age (half every 30 days) → add it to the recipe's cuisine and each main ingredient → squash totals into −1..1 → ingredients below −0.5 are "rejected".
 - `item_score`: add up the points for what's true; total 0 → −0.1 (shown, no reaction).
 - `put_features`: write the whole scores document, replacing the old one.
@@ -137,9 +137,8 @@ Data: `uid` → `list_events` → `list[Event]` → `compute_features` → `User
 
 ### Syntax
 ```python
-query = self._events().where(filter=FieldFilter("uid", "==", uid))
+query = self._events(uid).order_by("ts")        # users/{uid}/events
 evs = [Event.model_validate(d.to_dict()) async for d in query.stream()]
-sorted(evs, key=lambda e: e.ts)
 
 by_item = defaultdict(list); by_item[e.item_id].append(e)
 age_days = (now - last.ts).total_seconds() / 86400
@@ -152,5 +151,5 @@ await self._features().document(features.uid).set(features.model_dump())   # .se
 ---
 
 ## Checking it yourself
-- Firestore console after one tap: a new `events` doc; `user_state.rating` on `users/u1/recipes/r42`; `user_features/u1.rebuilt_at` changed.
+- Firestore console after one tap: a new doc in `users/u1/events`; `user_state.rating` on `users/u1/recipes/r42`; `user_features/u1.rebuilt_at` changed.
 - VS Code debugger: breakpoint in `record_action`, call `POST /feedback` from `/docs`, step through and watch `recipe.user_state` vs `state`.

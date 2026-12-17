@@ -2,7 +2,7 @@
 
 **Goal:** move the event log from the top-level `events/{event_id}` to `users/{uid}/events/{event_id}`. Nothing else changes: `user_features/{uid}`, the reducer, `features.rebuild()`, the routes and the frontend stay as they are.
 
-**Status:** planned, not started. Small: about 15 lines of code plus doc updates. Best done before the pilot, while the only events are test data.
+**Status (2026-12-17):** code done (user), tests pass, docs updated (Claude). Still to do: §2 (delete old test data in the console) and the §4 checks against real Firestore.
 
 ---
 

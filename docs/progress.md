@@ -19,7 +19,7 @@ HANDOFF.md is the **spec**; this file is the **state**. History, older decisions
 
 **Slice 2** ([guides/slice2-profile.md](guides/slice2-profile.md)): browser try-out, step 6 (profile changes recipe), deploy.
 **Slice 3** ([guides/slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md)): user runs the §5/§7 checks in `/docs` + Firestore console; Claude does step 8 (card buttons); step 9 redeploy.
-**Events per user** ([guides/events-per-user.md](guides/events-per-user.md)): agreed 2026-12-17 to move `events/` → `users/{uid}/events/` (planned; HANDOFF §5 + Decisions updated when implemented).
+**Events per user** ([guides/events-per-user.md](guides/events-per-user.md)): code + docs done; user deletes old top-level `events` + `user_features/dev-user` in the console, then the §4 checks.
 **Slice 1 leftovers:** `GET /chats` + sidebar, `MOCK_LLM`, generated TS types.
 
 **Make the agent good (before ~18 Dec):**
@@ -48,10 +48,10 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Single-page onboarding; `/onboarding` pre-fills and doubles as "Edit profile" until Slice 4 | Time |
 | `user_state` and `user_features` both from one reducer `RecipeUserState.apply` | Route and rebuild can't disagree |
 | Event written before `user_state`; rebuild awaited in the request | Log is the truth; Cloud Run throttles CPU after response |
-| `list_events` filters on `uid`, sorts in Python | Avoids a composite index |
+| Events at `users/{uid}/events` (not top-level); pooled via `collection_group("events")`; `list_events` orders by `ts` in Firestore | Per-user reads/deletes, no composite index; same pooled export for training |
 | `GET /chats/{id}` refreshes each recipe message's `user_state` | Messages hold a generation-time copy |
 
 ## Log (last 3)
-- **2026-12-17:** Plan written for moving the event log under each user: [guides/events-per-user.md](guides/events-per-user.md). Not implemented yet.
+- **2026-12-17:** Event log moved to `users/{uid}/events` ([guides/events-per-user.md](guides/events-per-user.md)): `EventRepo` changed by user; docstrings, HANDOFF §5, feedback-flow.md, Slice 3 guide updated by Claude. Tests: 94 pass, same 4 stale `test_api.py`.
 - **2026-12-15:** Slice 3 backend steps 1–7 written by Claude (at user's request) test-first; new `tests/unit/test_feedback_flow.py` (record_action, impression, routes with fake repos).
 - **2026-12-15:** progress.md condensed again; previous version in `archive/progress-to-2026-12-15.md`.
