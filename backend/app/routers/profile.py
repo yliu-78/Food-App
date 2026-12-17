@@ -1,15 +1,18 @@
-"""The user's stated profile (onboarding, Profile page) and the data-and-privacy
-actions: export, clear activity history, delete everything.
+"""The user's stated profile (onboarding, Profile page), the memory notes, and the
+data-and-privacy actions: export, clear activity history, delete everything.
 
 See chats.py for the annotated walkthrough of how a router file is put together.
 """
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, HTTPException
 
-from backend.app.auth import CurrentUser
+from backend.app.auth import CurrentUser, delete_auth_user
 from backend.app.errors import NOT_IMPLEMENTED, errors
-from backend.app.models import DataExport, ProfileUpdate, UserProfile
-from backend.app.deps import ProfileDep
+from backend.app.models import ChatDetail, DataExport, ProfileUpdate, UserProfile
+from backend.app.models.memory import MemoryEntry
+from backend.app.deps import EventsDep, ProfileDep, RepoDep
 
 # Every route's path is relative to the prefix, so "" is /profile itself.
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -31,35 +34,85 @@ async def put_profile(body: ProfileUpdate, uid: CurrentUser, profiles: ProfileDe
     return await profiles.put_profile(uid, body)
 
 
+# --- Memory notes ("What the assistant remembers") ---------------------------
+
+@router.get("/memories", responses=errors(401))
+async def list_memories(uid: CurrentUser, profiles: ProfileDep) -> list[MemoryEntry]:
+    """Every note the assistant saved about the user.
+
+    User: Profile → "What the assistant remembers": one row per note ("Cooks in
+    grams, not cups."), grouped under its section, each with a delete button.
+    Frontend: loads it with the profile page; groups by `section` itself.
+    Backend: reads users/{uid}/memories (oldest first).
+
+    To implement (Slice 4, step 2): `return await profiles.list_memories(uid)`.
+    """
+    raise HTTPException(501, NOT_IMPLEMENTED)
+
+
+@router.delete("/memories/{memory_id}", status_code=204, responses=errors(401, 404))
+async def delete_memory(memory_id: str, uid: CurrentUser, profiles: ProfileDep) -> None:
+    """Deletes one memory note.
+
+    User: Profile → "What the assistant remembers" → the delete button on a note.
+    The agent no longer sees it from the next message on.
+    Frontend: calls it and removes the row.
+    Backend: deletes users/{uid}/memories/{memory_id}. Unknown id → 404.
+
+    To implement (Slice 4, step 2):
+        if not await profiles.delete_memory(uid, memory_id): raise HTTPException(404, "not_found")
+    (delete_memory already returns False when the note doesn't exist.)
+    """
+    raise HTTPException(501, NOT_IMPLEMENTED)
+
+
+# --- Data and privacy ---------------------------------------------------------
+
 @router.get("/export", responses=errors(401))
-def export_profile(uid: CurrentUser) -> DataExport:
+async def export_profile(
+    uid: CurrentUser, profiles: ProfileDep, repo: RepoDep, events: EventsDep
+) -> DataExport:
     """Downloads everything the app stores about the user.
 
     User: Profile → Data and privacy → "Request download"; the browser saves
     food-app-export.json.
-    Frontend: calls it and lets the browser save the response as a file.
+    Frontend: fetches it (with the token), turns the JSON into a file and lets the
+    browser save it under that name.
     Backend: gathers the profile, memory notes, chats with messages, recipes and
     events for this uid.
+
+    To implement (Slice 4, step 5):
+        chats = await repo.list_chats(uid)
+        details = [ChatDetail(chat=c, messages=await repo.list_messages(uid, c.id)) for c in chats]
+        return DataExport(exported_at=datetime.now(UTC), uid=uid, email=None,
+                          profile=await profiles.get_profile(uid),
+                          memories=await profiles.list_memories(uid), chats=details,
+                          recipes=await repo.list_recipes(uid),
+                          events=await events.list_events(uid))
+    `email=None`: current_user only returns the uid (the email is in the token's
+    claims; not needed for the pilot).
     """
-    # TODO: set `Content-Disposition: attachment; filename=food-app-export.json` so the browser downloads it.
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 # 204 No Content: success with an empty body, hence the `-> None` return type.
 @router.delete("/activity", status_code=204, responses=errors(401))
-def clear_activity(uid: CurrentUser) -> None:
+async def clear_activity(uid: CurrentUser, events: EventsDep) -> None:
     """Wipes the user's activity history (what they viewed, saved, rated, cooked).
 
     User: Profile → Data and privacy → "Clear history" → confirm. Saved recipes
     and the profile stay; recommendations start learning from scratch.
     Frontend: calls it and shows a confirmation; nothing on screen needs reloading.
     Backend: deletes this uid's events and user_features. 204, no body.
+
+    To implement (Slice 4, step 4): `await events.delete_all(uid)`.
+    The recipes' `user_state` (Saved, 👍...) is left as it is (api-contract.md).
     """
     raise HTTPException(501, NOT_IMPLEMENTED)
 
 
 @router.delete("", status_code=204, responses=errors(401))
-def delete_profile(uid: CurrentUser) -> None:
+async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsDep) -> None:
     """Deletes the account and everything in it.
 
     User: Profile → Data and privacy → "Delete profile" → confirm. They're signed
@@ -67,5 +120,13 @@ def delete_profile(uid: CurrentUser) -> None:
     Frontend: calls it, then signs out and returns to the sign-in screen.
     Backend: deletes users/{uid} with its memories, chats and recipes, plus events,
     features, usage, and finally the Firebase Auth user. 204, no body.
+
+    To implement (Slice 4, step 4), in this order:
+        await events.delete_all(uid)      # events + user_features/{uid}
+        await profiles.delete_user(uid)   # users/{uid} and every subcollection
+        await delete_auth_user(uid)       # the sign-in account, LAST
+    Auth last: if a Firestore delete fails, the user can still sign in and press
+    the button again. Auth first would leave data nobody can reach to delete.
+    (usage/{uid}_* doesn't exist until Slice 5; add it then.)
     """
     raise HTTPException(501, NOT_IMPLEMENTED)

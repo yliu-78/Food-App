@@ -115,6 +115,11 @@ class Main:
                              ) -> AsyncIterator[StreamEvent]:
         started = time.monotonic()
 
+        # TODO Slice 4, step 6a: load the chat's EARLIER messages here, before step 1
+        # saves the new one (else the new message would also show up in its own history):
+        #     earlier = await self.repo.list_messages(uid, chat.id)
+        #     history = render_history(earlier)          # from backend.app.chat_history
+
         # 1. Save the user's message first, so it isn't lost if the agent fails.
         user_msg = await self.repo.add_message(uid, chat.id, "user", TextContent(text=body.text))
         yield MessageEvent(message=user_msg)
@@ -129,6 +134,7 @@ class Main:
         # failure from here on can only reach the user as an ErrorEvent.
         try:
             profile = await self.load_profile_context(uid)
+            # TODO Slice 4, step 6b: pass `history=history` to stream_agent.
             async for item in self.stream_agent(uid, prompt, profile):
                 if isinstance(item, dict):  # the last item: the finished result
                     reply, trace = item["reply"], item["trace"]
@@ -140,6 +146,10 @@ class Main:
 
             # 3. Turn the agent's reply into what the API stores and shows.
             content = self.to_message_content(reply, chat.id, prompt, trace)
+            # TODO Slice 4, step 6d: a tweak is a new version of the latest recipe. Code
+            # decides the link, not the LLM:
+            #     if isinstance(content, RecipeContent) and "recipe-tweaks" in trace.skills_loaded:
+            #         content.recipe.parent_recipe_id = latest_recipe_id(earlier)
             # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
 
             # 4. Save it, then send it.
@@ -222,6 +232,9 @@ class Main:
     ) -> AsyncIterator[StreamEvent | dict[str, Any]]:
         """Run food_agent, yielding ThinkingEvent / StatusEvent while it works and,
         as the LAST item, the result dict described in run_agent."""
+        # TODO Slice 4, step 6b: new keyword parameter `history: str = ""` (default, so
+        # run_agent, scripts and tests keep working), stored in the state below as
+        # "chat_history": history. Optionally pass it through run_agent the same way.
         request_id = request_id or uuid.uuid4().hex
         await self.sessions.create_session(
             app_name=APP_NAME,

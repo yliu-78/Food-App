@@ -43,6 +43,35 @@ class ChatRepo:
         snap = await self._chats(uid).document(chat_id).get()
         return Chat(id=snap.id, **snap.to_dict()) if snap.exists else None
 
+    async def list_chats(self, uid: str) -> list[Chat]:
+        """All of the user's chats, newest activity first (Slice 4, step 5).
+
+        Same shape as list_messages: a query on `self._chats(uid)` ordered by
+        `updated_at`, newest first (`direction=firestore.Query.DESCENDING`), turned
+        into `Chat(id=d.id, **d.to_dict())` per document. Used by the export (and by
+        GET /chats for the sidebar whenever that's picked up).
+        """
+        raise NotImplementedError("Slice 4, step 5")
+
+    async def clear_chat(self, uid: str, chat_id: str) -> Chat:
+        """Empty a chat but keep it (Slice 4, step 3). Returns the updated Chat.
+
+        1. Recipes from this chat: query `self._recipes(uid)` with
+           `.where(filter=firestore.FieldFilter("chat_id", "==", chat_id))` and
+           `async for d in query.stream()`. For each, `StoredRecipe(id=d.id, **d.to_dict())`:
+             saved (`.user_state.saved`) → `await d.reference.update({"chat_id": None})`
+                                           (it stays on the Saved page; its chat is gone)
+             not saved                   → `await d.reference.delete()`
+        2. Messages: `await self.db.recursive_delete(self._messages(uid, chat_id))`.
+           Firestore has no "delete this collection" call; recursive_delete is the
+           library's helper that deletes every document in it (in batches).
+        3. The chat doc: `.update({"recipe_count": 0, "updated_at": now})`.
+        4. `return await self.get_chat(uid, chat_id)`.
+        Events are NOT touched: their item_features snapshot means learned tastes
+        survive the recipe being deleted.
+        """
+        raise NotImplementedError("Slice 4, step 3")
+
     async def touch_chat(self, uid: str, chat_id: str, *, title: str | None = None,
                          new_recipe: bool = False) -> None:
         """Bump updated_at (sidebar order), optionally set the title and count a recipe."""
@@ -80,6 +109,56 @@ class ChatRepo:
         snap = await self._recipes(uid).document(recipe_id).get()
         return StoredRecipe(id=snap.id, **snap.to_dict()) if snap.exists else None
 
+    async def list_recipes(self, uid: str, saved: bool | None = None,
+                           limit: int | None = None) -> list[StoredRecipe]:
+        """The user's recipes, newest first (Slice 4, step 1).
+
+        saved=None (Home's "Recent recipes", the export): order `self._recipes(uid)`
+            by `created_at` DESCENDING; if `limit`, add `.limit(limit)`.
+        saved=True (the Saved page): `.where(filter=firestore.FieldFilter(
+            "user_state.saved", "==", True))` (a dotted path reaches into the nested
+            user_state map), NO order_by; then sort the list in Python by
+            `user_state.saved_at`, newest first, and cut it to `limit` if given.
+        Turn each document into `StoredRecipe(id=d.id, **d.to_dict())`.
+
+        Why sort in Python for saved: `where` on one field + `order_by` on another
+        needs a COMPOSITE index in Firestore (you'd have to create it; the error
+        message links to it). A pilot user has dozens of recipes, so sorting them
+        in Python is free and needs no index. (saved=False isn't used; treat it like None.)
+        """
+        if saved:
+            # Saved page: filter in Firestore, sort in Python (see "Why" above). The
+            # limit has to come AFTER the sort: a Firestore .limit() here would keep
+            # an arbitrary N recipes, not the N most recently saved.
+            query = self._recipes(uid).where(
+                filter=firestore.FieldFilter("user_state.saved", "==", True))
+            recipes = [StoredRecipe(id=d.id, **d.to_dict()) async for d in query.stream()]
+            # `or r.created_at`: Python can't compare None with a datetime, so a
+            # saved recipe that somehow has no saved_at would crash the sort.
+            recipes.sort(key=lambda r: r.user_state.saved_at or r.created_at, reverse=True)
+            return recipes[:limit]  # [:None] = the whole list
+
+        # Everything (Home's recent recipes, the export): Firestore sorts AND limits,
+        # so with ?limit=3 only 3 documents are read and sent.
+        query = self._recipes(uid).order_by("created_at", direction=firestore.Query.DESCENDING)
+        if limit:
+            query = query.limit(limit)
+        return [StoredRecipe(id=d.id, **d.to_dict()) async for d in query.stream()]
+
+    async def count_saved(self, uid: str) -> int:
+        """How many saved recipes, for the "Saved 12" badge in GET /me (Slice 4, step 1).
+
+        A count aggregation: Firestore counts on the server and sends back one number
+        instead of every document (1 read per 1000 docs counted).
+            query = self._recipes(uid).where(filter=firestore.FieldFilter("user_state.saved", "==", True))
+            result = await query.count().get()
+            return result[0][0].value
+        (`get()` returns a list of result lists, one result per aggregation asked for.)
+        """
+        query = self._recipes(uid).where(filter=firestore.FieldFilter("user_state.saved", "==", True))
+        result = await query.count().get()
+        return int(result[0][0].value)  # the library hands back a float (0.0); the API promises an int
+
     async def set_user_state(self, uid: str, recipe_id: str, state: RecipeUserState) -> None:
         """Overwrite only the recipe's `user_state` field (Slice 3, step 2).
 
@@ -102,7 +181,7 @@ class EventRepo:
         user_features/{uid}            UserFeatures, rebuilt from events by features.rebuild().
 
     Only add, never update or delete events: "Clear activity history" / "Delete
-    profile" (Slice 4) are the one exception and get their own method then.
+    profile" are the one exception (delete_all).
     """
 
     def __init__(self, client: firestore.AsyncClient):
@@ -152,6 +231,18 @@ class EventRepo:
         """
         await self._features().document(features.uid).set(features.model_dump())
 
+    async def delete_all(self, uid: str) -> None:
+        """Delete every event of this user AND user_features/{uid} (Slice 4, step 4).
+
+        The ONLY place events are ever deleted: the user's own "Clear history" and
+        "Delete profile". Two awaits:
+            await self.db.recursive_delete(self._events(uid))     # the whole subcollection
+            await self._features().document(uid).delete()          # no error if it's missing
+        The features doc must go too: it's derived from the events, so keeping it
+        would keep the learned tastes the user asked to forget.
+        """
+        raise NotImplementedError("Slice 4, step 4")
+
 class ProfileRepo:
     def __init__(self, client: firestore.AsyncClient):
         self.db = client
@@ -191,4 +282,19 @@ class ProfileRepo:
             return False
         await ref.delete()
         return True
+
+    # --- delete everything (users/{uid} and all subcollections) ---
+    async def delete_user(self, uid: str) -> None:
+        """Delete users/{uid} and everything under it (Slice 4, step 4).
+
+        `await self.db.recursive_delete(self._user(uid))`
+
+        Why not `self._user(uid).delete()`: in Firestore, deleting a document does
+        NOT delete its subcollections. memories, chats (+ their messages), recipes
+        and events would stay, orphaned under a path with no parent doc (the
+        console shows that parent in italics). recursive_delete walks the tree and
+        deletes every descendant, then the document itself.
+        user_features/{uid} lives outside users/{uid}: EventRepo.delete_all removes it.
+        """
+        raise NotImplementedError("Slice 4, step 4")
 

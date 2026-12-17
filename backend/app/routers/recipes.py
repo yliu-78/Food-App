@@ -19,11 +19,12 @@ router = APIRouter(prefix="/recipes", tags=["recipes"])
 # parameters: GET /recipes?saved=true&limit=3&cursor=... `Query(...)` adds
 # validation; a value outside 1..100 gets an automatic 422.
 @router.get("", responses=errors(401))
-def list_recipes(
+async def list_recipes(
     uid: CurrentUser,
+    repo: RepoDep,
     saved: bool | None = None,  # None = all recipes, saved or not
     limit: int = Query(default=50, ge=1, le=100),
-    cursor: str | None = None,  # `next_cursor` from the previous page
+    cursor: str | None = None,  # `next_cursor` from the previous page (not used for the pilot)
 ) -> Page[RecipeSummary]:
     """The user's recipes as cards, newest first.
 
@@ -31,8 +32,16 @@ def list_recipes(
     Frontend: renders a card per item; the Saved page's search and filters
     (Cooked, Under 30 min, Vegetarian, Liked) run in the browser on this list.
     Backend: reads users/{uid}/recipes as short RecipeSummary items, not full recipes.
+
+    To implement (Slice 4, step 1):
+        recipes = await repo.list_recipes(uid, saved=saved, limit=limit)
+        return Page(items=[RecipeSummary.from_stored(r) for r in recipes])
+    `next_cursor` stays None: no pagination for the pilot (dozens of recipes per user).
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    all_recipes = await repo.list_recipes(uid=uid, saved=saved, limit=limit)
+    recipe_summaries = [RecipeSummary.from_stored(recipe) for recipe in all_recipes]
+    # The return type is Page[RecipeSummary], so wrap the list: {"items": [...], "next_cursor": null}.
+    return Page(items=recipe_summaries)
 
 
 @router.get("/{recipe_id}", responses=errors(401, 404))

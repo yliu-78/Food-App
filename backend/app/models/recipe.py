@@ -240,3 +240,24 @@ class RecipeSummary(BaseModel):
     cooked: bool = False
     rating: Literal["up", "down"] | None = None
     created_at: datetime
+
+    @classmethod
+    def from_stored(cls, s: StoredRecipe) -> "RecipeSummary":
+        """The card for one stored recipe (Slice 4, step 1).
+
+        `return cls(...)` with each field copied from its place in StoredRecipe:
+            id, created_at                      → s.id, s.created_at
+            title, summary, cuisine_id,
+            servings, dietary_tags              → s.recipe.<same name>
+            total_minutes                       → s.recipe.prep_minutes + s.recipe.cook_minutes
+            saved, saved_at, cooked, rating     → s.user_state.<same name>
+        Pure, so it's tested without Firestore (tests/unit/test_recipe_summary.py).
+        """
+        r, state = s.recipe, s.user_state
+        return cls(
+            id=s.id, created_at=s.created_at,
+            title=r.title, summary=r.summary, cuisine_id=r.cuisine_id,
+            servings=r.servings, dietary_tags=r.dietary_tags,
+            total_minutes=r.prep_minutes + r.cook_minutes,
+            saved=state.saved, saved_at=state.saved_at, cooked=state.cooked, rating=state.rating,
+        )

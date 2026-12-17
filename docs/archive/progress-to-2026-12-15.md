@@ -95,6 +95,8 @@ Decisions already written into HANDOFF (stack, agent design, memory, flexible re
 
 ## Log (last few; older in the archive)
 
+- **2026-12-17:** Event log moved to `users/{uid}/events` ([guides/events-per-user.md](guides/events-per-user.md)): `EventRepo` changed by user; docstrings, HANDOFF §5, feedback-flow.md, Slice 3 guide updated by Claude. Tests: 94 pass, same 4 stale `test_api.py`. (moved here from progress.md)
+
 ### 2026-12-15: Slice 3 backend written (moved here from the newer progress.md)
 - Slice 3 backend steps 1–7 written by Claude (at user's request) test-first; new `tests/unit/test_feedback_flow.py` (record_action, impression, routes with fake repos).
 

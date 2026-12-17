@@ -105,7 +105,7 @@ async def send_message(
 
 
 @router.post("/{chat_id}/clear", responses=errors(401, 404))
-def clear_chat(chat_id: str, uid: CurrentUser) -> Chat:
+async def clear_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> Chat:
     """Empties a session but keeps it in the sidebar.
 
     User: Session → "Clear session" → confirm dialog. Messages and unsaved recipes
@@ -113,5 +113,8 @@ def clear_chat(chat_id: str, uid: CurrentUser) -> Chat:
     Frontend: calls it after the confirm, then shows the session as empty.
     Backend: deletes the chat's messages and unsaved recipes; saved ones get
     chat_id = null. Profile and events are untouched.
+
+    To implement (Slice 4, step 3): `return await repo.clear_chat(uid, chat.id)`.
+    `ExistingChat` already sent the 404 for an unknown (or another user's) chat.
     """
     raise HTTPException(501, NOT_IMPLEMENTED)

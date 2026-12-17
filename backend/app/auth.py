@@ -60,3 +60,25 @@ def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
 
 # Use it as a parameter type: `def get_me(uid: CurrentUser) -> MeResponse`.
 CurrentUser = Annotated[str, Depends(current_user)]
+
+
+async def delete_auth_user(uid: str) -> None:
+    """Delete the Firebase Auth account, the last step of "Delete profile" (Slice 4, step 4).
+
+        try:
+            await asyncio.to_thread(fb_auth.delete_user, uid, app=_firebase_app())
+        except fb_auth.UserNotFoundError:
+            pass   # "dev-user" (DEV_AUTH) has no Auth account; a retry finds it gone
+
+    Why `asyncio.to_thread` (add `import asyncio`): `fb_auth.delete_user` is a plain,
+    blocking function that makes an HTTP call to Google. Called directly inside an
+    `async def` route it would freeze the server's event loop, and every other
+    request, until it returns. `to_thread` runs it in a worker thread and lets the
+    route `await` it. (Same reason current_user above is a plain `def`.)
+
+    Unlike verify_id_token (which only needs Google's PUBLIC keys), deleting a user
+    is an admin action: the caller's credentials need `firebaseauth.users.delete`.
+    Locally that's you (Owner). On Cloud Run it's the service account, which needs
+    the "Firebase Authentication Admin" role (guide step 8).
+    """
+    raise NotImplementedError("Slice 4, step 4")

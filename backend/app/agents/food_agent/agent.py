@@ -45,6 +45,9 @@ def instruction(ctx: ReadonlyContext) -> str:
     # the model never chooses whether to see it.
     # The string from build_profile_context(), put in state by Main.run_agent.
     profile = ctx.state.get("user_profile", "No profile given.")
+    # TODO Slice 4, step 6c: read ctx.state.get("chat_history", "") and, only if it's
+    # not empty, append "\n\nCONVERSATION SO FAR (oldest first; the user's new message
+    # follows):\n{history}" to the returned string.
     return f"{SYSTEM_PROMPT}\n\nUSER PROFILE:\n{profile}"
 
 

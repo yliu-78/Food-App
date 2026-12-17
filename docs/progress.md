@@ -33,7 +33,9 @@ HANDOFF.md is the **spec**; this file is the **state**. History, older decisions
    - **Logging:** `logging.basicConfig` in `main.py` so the `agent_run` summary reaches Cloud Logging (before Step 2 check D).
 6. `evals/` + runner; latency and cost per recipe.
 
-Then Slices 4–5 (HANDOFF §11). **Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
+**Slice 4** ([guides/slice4-library.md](guides/slice4-library.md), stubs in place, search `Slice 4, step`): ~~1 Saved list~~ (done 2026-12-17; saved path untested with data) → 2 memories routes → 3 Clear session → 4 clear history / delete profile → 5 export → 6 chat history + `recipe-tweaks` skill (covers item 5's "chat history as context") → 7 frontend (Claude) → 8 IAM role `firebaseauth.admin` + redeploy.
+
+Then Slice 5 (HANDOFF §11). **Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
 
 ## Teaching notes
 Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model-class roles and request whitelists; FastAPI mechanics; read-time migrations. Not tried: VS Code debugger. Pending quiz on `chat.py` (request body vs stored message; why no `role`).
@@ -54,9 +56,14 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Event written before `user_state`; rebuild awaited in the request | Log is the truth; Cloud Run throttles CPU after response |
 | Events at `users/{uid}/events` (not top-level); pooled via `collection_group("events")`; `list_events` orders by `ts` in Firestore | Per-user reads/deletes, no composite index; same pooled export for training |
 | `GET /chats/{id}` refreshes each recipe message's `user_state` | Messages hold a generation-time copy |
+| Saved list: Firestore filters `user_state.saved`, Python sorts by `saved_at`; no pagination for the pilot | Avoids a composite index; dozens of recipes per user |
+| Chat history → session state `chat_history` → `instruction()`; last 6 messages, latest recipe in full, older as a title line | Same path as the profile; token cost bounded |
+| `parent_recipe_id` set by code (= latest recipe in the chat when `recipe-tweaks` loaded), never by the LLM | LLM-filled ids could be wrong or invented |
+| Delete profile order: events + features → `users/{uid}` (`recursive_delete`) → Auth user last | A failure stays retryable by the user |
+| Memory notes via `GET /profile/memories`, `DELETE /profile/memories/{id}` | Profile page "What the assistant remembers" |
 | Prompt injection: no filter for the pilot; defence is the design (safety checks in code, tools scoped to the user's own data, `uid` from the token, `sources` system-owned). Model Armor after the pilot | Worst case is an odd recipe for that user only; Model Armor is paid |
 
 ## Log (last 3)
+- **2026-12-17:** Slice 4 planned: guide `guides/slice4-library.md`; stubs with final signatures (repo methods, routes incl. new `/profile/memories`, `auth.delete_auth_user`, `chat_history.py`, `RecipeSummary.from_stored`), TODOs in `main.py`/`agent.py`, tests `test_chat_history.py` + `test_recipe_summary.py` (fail until implemented); `DataExport.memories` added. Tests: 94 pass, 4 stale `test_api.py`, 7 new pending.
 - **2026-12-17:** Plan review of chat history / security / monitoring: gaps added as "Make the agent good" item 5 (chat history moved up from Slice 4, Firestore rules, input limits, logging); prompt-injection decision recorded.
 - **2026-12-17:** Slice 3 step 8: Save / cooked / 👍 👎 on the recipe card (`RecipeActions.tsx`, `setSaved`/`sendFeedback` in `lib/api.ts`), redraw from the server's `RecipeUserState`; explainer `learning/recipe-buttons.md`. User confirmed §5 checks + deleted old events.
-- **2026-12-17:** Event log moved to `users/{uid}/events` ([guides/events-per-user.md](guides/events-per-user.md)): `EventRepo` changed by user; docstrings, HANDOFF §5, feedback-flow.md, Slice 3 guide updated by Claude. Tests: 94 pass, same 4 stale `test_api.py`.
