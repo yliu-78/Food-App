@@ -7,14 +7,14 @@
 // read the reply as a text bubble or a recipe card. Deliberately plain.
 // Walkthrough: docs/learning/frontend-skeleton.md
 
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
-import Link from "next/link";
+import { onAuthStateChanged, signInWithPopup, type User } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import Markdown from "@/components/Markdown";
+import NavBar from "@/components/NavBar";
 import RecipeCard from "@/components/RecipeCard";
-import { createChat, getMe, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
+import { clearChat, createChat, getMe, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
 
 const STAGE_LABELS: Record<Stage, string> = {
@@ -100,6 +100,25 @@ export default function Home() {
     setError(null);
   }
 
+  // "Clear session" (Slice 4, feature 3): POST /chats/{id}/clear, then empty the
+  // screen. The chat itself stays (same id), so the next Send continues in it,
+  // now with no history. Saved recipes from it stay on the Saved page.
+  async function handleClearSession() {
+    if (chatId === null) return;
+    if (!confirm("Clear this session? Its messages and unsaved recipes are deleted. Saved recipes stay on the Saved page.")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await clearChat(chatId);
+      setMessages([]);
+      setThoughts({});
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSend() {
     setBusy(true);
     setError(null);
@@ -166,19 +185,8 @@ export default function Home() {
 
   return (
     <main className="mx-auto max-w-2xl p-6 space-y-4">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Food App</h1>
-        <div className="text-sm">
-          {user.email}{" "}
-          {/* <Link>: an <a> link that changes page without reloading the app. */}
-          <Link className="underline" href="/onboarding">
-            Edit profile
-          </Link>{" "}
-          <button className="underline disabled:opacity-50" disabled={busy} onClick={() => signOut(getFirebaseAuth())}>
-            Sign out
-          </button>
-        </div>
-      </header>
+      {/* Chat / Saved / Profile links + Sign out (components/NavBar.tsx). */}
+      <NavBar disabled={busy} />
 
       {messages.map((message) => {
         const content = message.content;
@@ -241,6 +249,12 @@ export default function Home() {
         >
           New chat
         </button>
+        {/* Only once a chat exists on the server (after the first Send). */}
+        {chatId !== null && messages.length > 0 && (
+          <button className="rounded border px-4 py-2 disabled:opacity-50" disabled={busy} onClick={handleClearSession}>
+            Clear session
+          </button>
+        )}
       </div>
     </main>
   );

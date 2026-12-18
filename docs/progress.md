@@ -27,15 +27,19 @@ HANDOFF.md is the **spec**; this file is the **state**. History, older decisions
 3. `sources` from grounding; save `AgentTrace` to `runs/`; `config.py`; `ErrorResponse` handlers.
 4. `tests/test_allergens.py` **first**, then `safety/allergens.py`. ← **in progress**
 5. Hardening gaps (found 2026-12-17):
-   - **Chat history as context:** `handle_message` loads the last few messages and passes them to the agent (moved up from Slice 4; tweaks need it).
+   - ~~**Chat history as context**~~ (done in Slice 4 step 6).
    - **Firestore rules:** `infra/firestore.rules` denying all client access (HANDOFF §9; file doesn't exist yet) + deploy them.
    - **Input limits:** `max_length` on `about_me` and the profile lists (they go into every prompt).
    - **Logging:** `logging.basicConfig` in `main.py` so the `agent_run` summary reaches Cloud Logging (before Step 2 check D).
 6. `evals/` + runner; latency and cost per recipe.
 
-**Slice 4** ([guides/slice4-library.md](guides/slice4-library.md), stubs in place, search `Slice 4, step`): ~~1 Saved list~~ (done 2026-12-17; saved path untested with data) → ~~2 memories routes~~ (done 2026-12-17; `/docs` check pending) → ~~3 Clear session~~ (Claude wrote it 2026-12-17; `/docs` check pending) → ~~4 clear history / delete profile~~ (Claude wrote it 2026-12-18; checked on a throwaway uid) → 5 export → 6 chat history + `recipe-tweaks` skill (covers item 5's "chat history as context") → 7 frontend (Claude) → 8 IAM role `firebaseauth.admin` + redeploy.
+**Slice 4** ([guides/slice4-library.md](guides/slice4-library.md), stubs in place, search `Slice 4, step`): ~~1 Saved list~~ (done 2026-12-17; saved path untested with data) → ~~2 memories routes~~ (done 2026-12-17; `/docs` check pending) → ~~3 Clear session~~ (Claude wrote it 2026-12-17; `/docs` check pending) → ~~4 clear history / delete profile~~ (Claude wrote it 2026-12-18; checked on a throwaway uid) → ~~5 export~~ (done 2026-12-18; `/docs` check pending) → ~~6 chat history + `recipe-tweaks`~~ (done 2026-12-18; routing checked with the real model, `/docs` chat check + near-miss pending) → ~~7 frontend~~ (Claude, 2026-12-18; builds, browser checks in [learning/library-pages.md](learning/library-pages.md) pending) → 8 **user:** grant `roles/firebaseauth.admin` to the Cloud Run SA (already added to `infra/setup.sh`) + redeploy.
 
-Then Slice 5 (HANDOFF §11). **Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
+Then Slice 5 (HANDOFF §11).
+
+**First priority after the pilot: chat history as ADK session turns.** Replace history-in-the-system-prompt (step 6) with `append_event` of each earlier message (`author="user"` / `"food_agent"`) into the per-request session before `run_async`; `render_history` becomes a per-message renderer, `instruction()` drops the block. Why: user text keeps the user role (less injection weight); long, odd pilot chats shouldn't degrade the agent. Also review there: is 6 messages enough, should older turns be summarised. VERIFY the `Event`/`append_event` API first. Check against pilot transcripts. **User's learning exercise:** they write it from the ADK docs; Claude gives no step-by-step stubs or exact lines, only answers questions and reviews.
+
+**Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
 
 ## Teaching notes
 Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model-class roles and request whitelists; FastAPI mechanics; read-time migrations. Not tried: VS Code debugger. Pending quiz on `chat.py` (request body vs stored message; why no `role`).
@@ -57,13 +61,13 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Events at `users/{uid}/events` (not top-level); pooled via `collection_group("events")`; `list_events` orders by `ts` in Firestore | Per-user reads/deletes, no composite index; same pooled export for training |
 | `GET /chats/{id}` refreshes each recipe message's `user_state` | Messages hold a generation-time copy |
 | Saved list: Firestore filters `user_state.saved`, Python sorts by `saved_at`; no pagination for the pilot | Avoids a composite index; dozens of recipes per user |
-| Chat history → session state `chat_history` → `instruction()`; last 6 messages, latest recipe in full, older as a title line | Same path as the profile; token cost bounded |
+| Chat history → session state `chat_history` → `instruction()`; last 6 messages, latest recipe in full, older as a title line | Same path as the profile; token cost bounded. **Pilot-only**: move to session turns first thing after the pilot (see Next steps) |
 | `parent_recipe_id` set by code (= latest recipe in the chat when `recipe-tweaks` loaded), never by the LLM | LLM-filled ids could be wrong or invented |
 | Delete profile order: events + features → `users/{uid}` (`recursive_delete`) → Auth user last | A failure stays retryable by the user |
 | Memory notes via `GET /profile/memories`, `DELETE /profile/memories/{id}` | Profile page "What the assistant remembers" |
 | Prompt injection: no filter for the pilot; defence is the design (safety checks in code, tools scoped to the user's own data, `uid` from the token, `sources` system-owned). Model Armor after the pilot | Worst case is an odd recipe for that user only; Model Armor is paid |
 
 ## Log (last 3)
-- **2026-12-18:** Slice 4 step 4 written by Claude at the user's request: `EventRepo.delete_all`, `ProfileRepo.delete_user` (`recursive_delete`), `auth.delete_auth_user` (`asyncio.to_thread`), routes `DELETE /profile/activity` + `DELETE /profile`. Checked against Firestore on a throwaway uid. Tests unchanged (95 pass).
-- **2026-12-17:** Slice 4 step 3 written by Claude at the user's request: `ChatRepo.clear_chat` (saved recipes → `chat_id: None`, unsaved deleted, `recursive_delete` on messages, `recipe_count` reset) + `POST /chats/{id}/clear` route. Tests unchanged (95 pass).
-- **2026-12-17:** Slice 4 step 2: `GET /profile/memories` + `DELETE /profile/memories/{id}` (404 detail set to the contract's `not_found`). Tests: 95 pass, 4 stale `test_api.py`, 6 `test_chat_history` pending (step 6).
+- **2026-12-18:** Slice 4 code complete. Claude restored `EventRepo.delete_all` / `ProfileRepo.delete_user` (were back to stubs in the working copy), wrote step 7 frontend (`/saved`, `/recipes/[id]` with Suspense, `/profile`, Clear session, `NavBar` with saved count, `useSignedIn`, `lib/api.ts` Slice 4 calls) + [learning/library-pages.md](learning/library-pages.md), added `firebaseauth.admin` to `infra/setup.sh`. `pnpm build` passes; 103 tests pass (4 stale `test_api.py`).
+- **2026-12-18:** Slice 4 step 6 wired: user wrote the 6a–6c wiring + a first `render_history`; Claude fixed `render_history` (last n not first n, `"\n\n"` join, recipe blocks), wrote `latest_recipe_id`, made the instruction block conditional, did 6d (`parent_recipe_id`), updated two test fakes. 103 pass (4 stale `test_api.py`). Real-model check: "make it spicier" after a recipe → `recipe-tweaks`, same dish, spice none → medium.
+- **2026-12-18:** Slice 4 step 6: simple `recipe-tweaks/SKILL.md` written by Claude at the user's request (was a copy of recipe-creation); placeholder, user will refine. Agent tests pass (21).

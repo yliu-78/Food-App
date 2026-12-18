@@ -95,6 +95,11 @@ Decisions already written into HANDOFF (stack, agent design, memory, flexible re
 
 ## Log (last few; older in the archive)
 
+- **2026-12-18:** Slice 4 step 5 (export): user wrote `export_profile`; Claude fixed missing `await`s, chats → `ChatDetail` with messages, the `events` name clash, and wrote `ChatRepo.list_chats`. Tests unchanged (95 pass); `/docs` check pending. (moved here from progress.md)
+- **2026-12-18:** Slice 4 step 4 written by Claude at the user's request: `EventRepo.delete_all`, `ProfileRepo.delete_user` (`recursive_delete`), `auth.delete_auth_user` (`asyncio.to_thread`), routes `DELETE /profile/activity` + `DELETE /profile`. Checked against Firestore on a throwaway uid. Tests unchanged (95 pass). (moved here from progress.md)
+- **2026-12-17:** Slice 4 step 3 written by Claude at the user's request: `ChatRepo.clear_chat` (saved recipes → `chat_id: None`, unsaved deleted, `recursive_delete` on messages, `recipe_count` reset) + `POST /chats/{id}/clear` route. Tests unchanged (95 pass). (moved here from progress.md)
+
+- **2026-12-17:** Slice 4 step 2: `GET /profile/memories` + `DELETE /profile/memories/{id}` (404 detail set to the contract's `not_found`). Tests: 95 pass, 4 stale `test_api.py`, 6 `test_chat_history` pending (step 6). (moved here from progress.md)
 - **2026-12-17:** Explainer `learning/firebase-crash-course.md` (Firebase vs Firestore, client vs admin SDK, ADC, data model, write/read/query/delete methods, batches + transactions, `firebase_admin` Auth, debugging); method names checked against the installed SDK. (moved here from progress.md)
 
 - **2026-12-17:** Slice 4 planned: guide `guides/slice4-library.md`; stubs with final signatures (repo methods, routes incl. new `/profile/memories`, `auth.delete_auth_user`, `chat_history.py`, `RecipeSummary.from_stored`), TODOs in `main.py`/`agent.py`, tests `test_chat_history.py` + `test_recipe_summary.py` (fail until implemented); `DataExport.memories` added. Tests: 94 pass, 4 stale `test_api.py`, 7 new pending. (moved here from progress.md)

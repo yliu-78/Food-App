@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, HTTPException
 
 from backend.app.auth import CurrentUser, delete_auth_user
-from backend.app.errors import NOT_IMPLEMENTED, errors
+from backend.app.errors import errors
 from backend.app.models import ChatDetail, DataExport, ProfileUpdate, UserProfile
 from backend.app.models.memory import MemoryEntry
 from backend.app.deps import EventsDep, ProfileDep, RepoDep
@@ -95,7 +95,25 @@ async def export_profile(
     `email=None`: current_user only returns the uid (the email is in the token's
     claims; not needed for the pilot).
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    profile = await profiles.get_profile(uid=uid)
+    memories = await profiles.list_memories(uid=uid)
+    chats = await repo.list_chats(uid=uid)
+    chat_details = [
+        ChatDetail(chat=c, messages=await repo.list_messages(uid, c.id)) for c in chats
+    ]
+    recipes = await repo.list_recipes(uid=uid)
+    event_list = await events.list_events(uid=uid)
+
+    return DataExport(
+        exported_at=datetime.now(UTC),
+        uid=uid,
+        email=None,
+        profile=profile,
+        memories=memories,
+        chats=chat_details,
+        recipes=recipes,
+        events=event_list,
+    )
 
 
 # 204 No Content: success with an empty body, hence the `-> None` return type.

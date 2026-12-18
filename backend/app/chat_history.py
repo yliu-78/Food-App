@@ -10,6 +10,7 @@ Both functions are pure (messages in, str out), so they're tested without Firest
 """
 
 from backend.app.models import ChatMessage
+from backend.app.recipe_markdown import recipe_to_markdown
 
 # How many earlier messages the agent sees. A tweak usually refers to the last
 # recipe, 1-2 messages back; 6 leaves room for "no, the one before".
@@ -26,7 +27,10 @@ def latest_recipe_id(messages: list[ChatMessage]) -> str | None:
     "make it spicier" always means the latest recipe. Code decides this, not the
     LLM, so the LLM can't link a tweak to the wrong (or a made-up) recipe.
     """
-    raise NotImplementedError("Slice 4, step 6")
+    for m in reversed(messages):
+        if m.content.kind == "recipe":
+            return m.content.recipe.id
+    return None
 
 
 def render_history(messages: list[ChatMessage], max_messages: int = MAX_HISTORY_MESSAGES) -> str:
@@ -44,4 +48,17 @@ def render_history(messages: list[ChatMessage], max_messages: int = MAX_HISTORY_
     latest recipe is looked up over ALL `messages`, before slicing to the last
     `max_messages`.
     """
-    raise NotImplementedError("Slice 4, step 6")
+    latest_id = latest_recipe_id(messages)  # over ALL messages, before slicing
+    blocks = []
+    for m in messages[-max_messages:]:      # the LAST n, still oldest first
+        label = m.role.upper()
+        c = m.content
+        if c.kind == "text":
+            blocks.append(f"{label}: {c.text}")
+        elif c.recipe.id == latest_id:
+            blocks.append(f"{label}: {c.message}\n" + recipe_to_markdown(c.recipe.recipe))
+        else:
+            blocks.append(f"{label}: {c.message}\n[earlier recipe: {c.recipe.recipe.title}]")
+    return "\n\n".join(blocks)              # [] -> ""
+
+

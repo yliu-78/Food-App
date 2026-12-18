@@ -10,7 +10,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 // Hand-written for the skeleton. Slice 1 replaces these with types generated
 // from the backend's /openapi.json (openapi-typescript), so they can't drift.
-export type Chat = { id: string; title: string };
+export type Chat = { id: string; title: string; recipe_count?: number };
 
 // Mirrors backend/app/models/ (only the fields the page shows).
 export type Ingredient = { name: string; quantity: number | null; unit: string | null; notes: string | null };
@@ -93,6 +93,45 @@ export type MeResponse = {
   profile: UserProfile | null; // null = new user → onboarding
   usage: { used: number; limit: number; resets_at: string };
   saved_count: number;
+};
+
+// ---- Library and privacy (Slice 4). Mirror backend/app/models/. ----
+// GET /recipes/{id}. A recipe message in chat carries the same shape.
+export type StoredRecipe = {
+  id: string;
+  chat_id: string | null; // null once its chat was cleared (it survived because it was saved)
+  recipe: Recipe & { dietary_tags: string[]; cuisine_id: string };
+  user_state: RecipeUserState;
+  parent_recipe_id: string | null; // set when it's a tweak of an earlier recipe
+  created_at: string;
+};
+// One card on the Saved page (RecipeSummary in recipe.py): just what the card
+// and the browser-side filters need.
+export type RecipeSummary = {
+  id: string;
+  title: string;
+  summary: string;
+  cuisine_id: string;
+  total_minutes: number;
+  servings: number;
+  dietary_tags: string[];
+  saved: boolean;
+  saved_at: string | null;
+  cooked: boolean;
+  rating: "up" | "down" | null;
+  created_at: string;
+};
+// A list endpoint's wrapper (Page[T] in common.py): `{items, next_cursor}`.
+export type Page<T> = { items: T[]; next_cursor: string | null };
+// One "What the assistant remembers" note (MemoryEntry in memory.py).
+export type MemoryEntry = {
+  id: string;
+  order_num: number;
+  section: string;
+  content: string;
+  created_at: string;
+  last_updated: string;
+  source: "agent" | "user";
 };
 
 async function authHeader(): Promise<Record<string, string>> {
@@ -219,4 +258,67 @@ export async function sendMessage(
     }
   }
   if (!finished) throw new Error("The connection closed before the reply was finished. Please try again.");
+}
+
+// ---- Library and privacy (Slice 4) ----
+
+// A request with no response body (204) or one we don't need. `method` is
+// "DELETE" or "POST"; anything non-2xx throws like the others.
+async function send(method: "DELETE" | "POST", path: string): Promise<Response> {
+  const res = await fetch(`${API_URL}${path}`, { method, headers: await authHeader() });
+  await failIfNotOk(res);
+  return res;
+}
+
+/** GET /recipes?saved=true → the Saved page's cards, most recently saved first. */
+export async function listSavedRecipes(): Promise<RecipeSummary[]> {
+  return (await getJson<Page<RecipeSummary>>("/recipes?saved=true&limit=100")).items;
+}
+
+/** GET /recipes/{id} → one full recipe (also logs a `view` event on the backend). */
+export function getRecipe(recipeId: string): Promise<StoredRecipe> {
+  return getJson<StoredRecipe>(`/recipes/${recipeId}`);
+}
+
+/** POST /chats/{id}/clear → empties the chat (messages + unsaved recipes). */
+export async function clearChat(chatId: string): Promise<Chat> {
+  return (await send("POST", `/chats/${chatId}/clear`)).json();
+}
+
+/** GET /profile/memories → every note the assistant saved about the user. */
+export function listMemories(): Promise<MemoryEntry[]> {
+  return getJson<MemoryEntry[]>("/profile/memories");
+}
+
+/** DELETE /profile/memories/{id} → 204. The agent stops seeing it from the next message. */
+export async function deleteMemory(memoryId: string): Promise<void> {
+  await send("DELETE", `/profile/memories/${memoryId}`);
+}
+
+/**
+ * GET /profile/export, then hand the JSON to the browser as a file download.
+ * A plain <a href> link can't do this: it can't send the Authorization header.
+ * So we fetch it ourselves, wrap the text in a Blob (an in-memory file), give it
+ * a temporary URL and "click" an invisible link to it.
+ */
+export async function downloadExport(): Promise<void> {
+  const res = await fetch(`${API_URL}/profile/export`, { headers: await authHeader() });
+  await failIfNotOk(res);
+  const blob = new Blob([await res.text()], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "food-app-export.json"; // the file name the browser saves it under
+  a.click();
+  URL.revokeObjectURL(url); // free the memory
+}
+
+/** DELETE /profile/activity → 204. Forgets events + learned tastes; keeps profile and recipes. */
+export async function clearActivity(): Promise<void> {
+  await send("DELETE", "/profile/activity");
+}
+
+/** DELETE /profile → 204. Deletes everything AND the sign-in account. Sign out afterwards. */
+export async function deleteProfile(): Promise<void> {
+  await send("DELETE", "/profile");
 }

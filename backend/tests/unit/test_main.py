@@ -82,6 +82,9 @@ def test_failed_save_reaches_the_user_as_an_error_event():
     now = datetime.now(UTC)
 
     class BrokenRepo:
+        async def list_messages(self, uid, chat_id):
+            return []
+
         async def add_message(self, uid, chat_id, role, content):
             if role == "assistant":
                 raise RuntimeError("Firestore down")
@@ -89,7 +92,7 @@ def test_failed_save_reaches_the_user_as_an_error_event():
 
     main = Main(repo=BrokenRepo())
 
-    async def fake_stream(uid, text, profile, request_id=None):
+    async def fake_stream(uid, text, profile, request_id=None, chat_history=""):
         reply = AgentReply(content=TextContent(text="hi"))
         yield {"reply": reply, "session": None, "trace": main.build_trace(None, uid, "r", 1, None)}
 

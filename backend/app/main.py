@@ -52,6 +52,7 @@ from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
 from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo
 from backend.app.events import new_event
+from backend.app.chat_history import latest_recipe_id, render_history
 
 from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
@@ -117,8 +118,8 @@ class Main:
 
         # TODO Slice 4, step 6a: load the chat's EARLIER messages here, before step 1
         # saves the new one (else the new message would also show up in its own history):
-        #     earlier = await self.repo.list_messages(uid, chat.id)
-        #     history = render_history(earlier)          # from backend.app.chat_history
+        earlier = await self.repo.list_messages(uid, chat.id)
+        history = render_history(earlier)          # from backend.app.chat_history
 
         # 1. Save the user's message first, so it isn't lost if the agent fails.
         user_msg = await self.repo.add_message(uid, chat.id, "user", TextContent(text=body.text))
@@ -135,7 +136,8 @@ class Main:
         try:
             profile = await self.load_profile_context(uid)
             # TODO Slice 4, step 6b: pass `history=history` to stream_agent.
-            async for item in self.stream_agent(uid, prompt, profile):
+            async for item in self.stream_agent(uid=uid, text=prompt, profile=profile, 
+                                                chat_history=history):
                 if isinstance(item, dict):  # the last item: the finished result
                     reply, trace = item["reply"], item["trace"]
                 else:  # progress: pass it straight on to the browser
@@ -146,10 +148,9 @@ class Main:
 
             # 3. Turn the agent's reply into what the API stores and shows.
             content = self.to_message_content(reply, chat.id, prompt, trace)
-            # TODO Slice 4, step 6d: a tweak is a new version of the latest recipe. Code
-            # decides the link, not the LLM:
-            #     if isinstance(content, RecipeContent) and "recipe-tweaks" in trace.skills_loaded:
-            #         content.recipe.parent_recipe_id = latest_recipe_id(earlier)
+            # A tweak is a new version of the latest recipe. Code decides the link, not the LLM.
+            if isinstance(content, RecipeContent) and "recipe-tweaks" in trace.skills_loaded:
+                content.recipe.parent_recipe_id = latest_recipe_id(earlier)
             # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
 
             # 4. Save it, then send it.
@@ -228,7 +229,8 @@ class Main:
                 return item
 
     async def stream_agent(
-        self, uid: str, text: str, profile: str, request_id: str | None = None
+        self, uid: str, text: str, profile: str, request_id: str | None = None, 
+        chat_history: str = ""
     ) -> AsyncIterator[StreamEvent | dict[str, Any]]:
         """Run food_agent, yielding ThinkingEvent / StatusEvent while it works and,
         as the LAST item, the result dict described in run_agent."""
@@ -240,7 +242,7 @@ class Main:
             app_name=APP_NAME,
             user_id=uid,
             session_id=request_id,
-            state={"user_profile": profile},  # read by agent.instruction() on every model call
+            state={"user_profile": profile, "chat_history": chat_history},  # read by agent.instruction() on every model call
         )
         message = types.Content(role="user", parts=[types.Part(text=text)])
 

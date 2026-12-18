@@ -51,7 +51,8 @@ class ChatRepo:
         into `Chat(id=d.id, **d.to_dict())` per document. Used by the export (and by
         GET /chats for the sidebar whenever that's picked up).
         """
-        raise NotImplementedError("Slice 4, step 5")
+        query = self._chats(uid=uid).order_by("updated_at", direction=firestore.Query.DESCENDING)
+        return [Chat(id=d.id, **d.to_dict()) async for d in query.stream()]
 
     async def clear_chat(self, uid: str, chat_id: str) -> Chat:
         """Empty a chat but keep it (Slice 4, step 3). Returns the updated Chat.

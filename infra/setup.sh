@@ -88,6 +88,7 @@ ROLES=(
   roles/secretmanager.secretAccessor  # read secret values (not create/delete)
   roles/logging.logWriter             # write logs to Cloud Logging
   roles/telemetry.tracesWriter        # write traces to Cloud Trace
+  roles/firebaseauth.admin            # delete the sign-in account ("Delete profile", Slice 4)
 )
 for ROLE in "${ROLES[@]}"; do
   echo "    ${ROLE}"
