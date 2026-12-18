@@ -33,7 +33,7 @@ HANDOFF.md is the **spec**; this file is the **state**. History, older decisions
    - **Logging:** `logging.basicConfig` in `main.py` so the `agent_run` summary reaches Cloud Logging (before Step 2 check D).
 6. `evals/` + runner; latency and cost per recipe.
 
-**Slice 4** ([guides/slice4-library.md](guides/slice4-library.md), stubs in place, search `Slice 4, step`): ~~1 Saved list~~ (done 2026-12-17; saved path untested with data) → 2 memories routes → 3 Clear session → 4 clear history / delete profile → 5 export → 6 chat history + `recipe-tweaks` skill (covers item 5's "chat history as context") → 7 frontend (Claude) → 8 IAM role `firebaseauth.admin` + redeploy.
+**Slice 4** ([guides/slice4-library.md](guides/slice4-library.md), stubs in place, search `Slice 4, step`): ~~1 Saved list~~ (done 2026-12-17; saved path untested with data) → ~~2 memories routes~~ (done 2026-12-17; `/docs` check pending) → ~~3 Clear session~~ (Claude wrote it 2026-12-17; `/docs` check pending) → ~~4 clear history / delete profile~~ (Claude wrote it 2026-12-18; checked on a throwaway uid) → 5 export → 6 chat history + `recipe-tweaks` skill (covers item 5's "chat history as context") → 7 frontend (Claude) → 8 IAM role `firebaseauth.admin` + redeploy.
 
 Then Slice 5 (HANDOFF §11). **Later:** open questions in `api-contract.md`; retention-feature data check; router walkthrough; Agent Platform after the pilot.
 
@@ -64,6 +64,6 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Prompt injection: no filter for the pilot; defence is the design (safety checks in code, tools scoped to the user's own data, `uid` from the token, `sources` system-owned). Model Armor after the pilot | Worst case is an odd recipe for that user only; Model Armor is paid |
 
 ## Log (last 3)
-- **2026-12-17:** Slice 4 planned: guide `guides/slice4-library.md`; stubs with final signatures (repo methods, routes incl. new `/profile/memories`, `auth.delete_auth_user`, `chat_history.py`, `RecipeSummary.from_stored`), TODOs in `main.py`/`agent.py`, tests `test_chat_history.py` + `test_recipe_summary.py` (fail until implemented); `DataExport.memories` added. Tests: 94 pass, 4 stale `test_api.py`, 7 new pending.
-- **2026-12-17:** Plan review of chat history / security / monitoring: gaps added as "Make the agent good" item 5 (chat history moved up from Slice 4, Firestore rules, input limits, logging); prompt-injection decision recorded.
-- **2026-12-17:** Slice 3 step 8: Save / cooked / 👍 👎 on the recipe card (`RecipeActions.tsx`, `setSaved`/`sendFeedback` in `lib/api.ts`), redraw from the server's `RecipeUserState`; explainer `learning/recipe-buttons.md`. User confirmed §5 checks + deleted old events.
+- **2026-12-18:** Slice 4 step 4 written by Claude at the user's request: `EventRepo.delete_all`, `ProfileRepo.delete_user` (`recursive_delete`), `auth.delete_auth_user` (`asyncio.to_thread`), routes `DELETE /profile/activity` + `DELETE /profile`. Checked against Firestore on a throwaway uid. Tests unchanged (95 pass).
+- **2026-12-17:** Slice 4 step 3 written by Claude at the user's request: `ChatRepo.clear_chat` (saved recipes → `chat_id: None`, unsaved deleted, `recursive_delete` on messages, `recipe_count` reset) + `POST /chats/{id}/clear` route. Tests unchanged (95 pass).
+- **2026-12-17:** Slice 4 step 2: `GET /profile/memories` + `DELETE /profile/memories/{id}` (404 detail set to the contract's `not_found`). Tests: 95 pass, 4 stale `test_api.py`, 6 `test_chat_history` pending (step 6).

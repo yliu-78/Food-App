@@ -47,7 +47,8 @@ async def list_memories(uid: CurrentUser, profiles: ProfileDep) -> list[MemoryEn
 
     To implement (Slice 4, step 2): `return await profiles.list_memories(uid)`.
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    memories = await profiles.list_memories(uid=uid)
+    return memories
 
 
 @router.delete("/memories/{memory_id}", status_code=204, responses=errors(401, 404))
@@ -63,7 +64,9 @@ async def delete_memory(memory_id: str, uid: CurrentUser, profiles: ProfileDep) 
         if not await profiles.delete_memory(uid, memory_id): raise HTTPException(404, "not_found")
     (delete_memory already returns False when the note doesn't exist.)
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    deleted = await profiles.delete_memory(uid=uid, memory_id=memory_id)
+    if not deleted:
+        raise HTTPException(404, "not_found")
 
 
 # --- Data and privacy ---------------------------------------------------------
@@ -108,7 +111,7 @@ async def clear_activity(uid: CurrentUser, events: EventsDep) -> None:
     To implement (Slice 4, step 4): `await events.delete_all(uid)`.
     The recipes' `user_state` (Saved, 👍...) is left as it is (api-contract.md).
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    await events.delete_all(uid)
 
 
 @router.delete("", status_code=204, responses=errors(401))
@@ -129,4 +132,6 @@ async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsD
     the button again. Auth first would leave data nobody can reach to delete.
     (usage/{uid}_* doesn't exist until Slice 5; add it then.)
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    await events.delete_all(uid)
+    await profiles.delete_user(uid)
+    await delete_auth_user(uid)

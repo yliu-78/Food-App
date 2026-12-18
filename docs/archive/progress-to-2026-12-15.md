@@ -95,6 +95,14 @@ Decisions already written into HANDOFF (stack, agent design, memory, flexible re
 
 ## Log (last few; older in the archive)
 
+- **2026-12-17:** Explainer `learning/firebase-crash-course.md` (Firebase vs Firestore, client vs admin SDK, ADC, data model, write/read/query/delete methods, batches + transactions, `firebase_admin` Auth, debugging); method names checked against the installed SDK. (moved here from progress.md)
+
+- **2026-12-17:** Slice 4 planned: guide `guides/slice4-library.md`; stubs with final signatures (repo methods, routes incl. new `/profile/memories`, `auth.delete_auth_user`, `chat_history.py`, `RecipeSummary.from_stored`), TODOs in `main.py`/`agent.py`, tests `test_chat_history.py` + `test_recipe_summary.py` (fail until implemented); `DataExport.memories` added. Tests: 94 pass, 4 stale `test_api.py`, 7 new pending. (moved here from progress.md)
+
+- **2026-12-17:** Plan review of chat history / security / monitoring: gaps added as "Make the agent good" item 5 (chat history moved up from Slice 4, Firestore rules, input limits, logging); prompt-injection decision recorded. (moved here from progress.md)
+
+- **2026-12-17:** Slice 3 step 8: Save / cooked / 👍 👎 on the recipe card (`RecipeActions.tsx`, `setSaved`/`sendFeedback` in `lib/api.ts`), redraw from the server's `RecipeUserState`; explainer `learning/recipe-buttons.md`. User confirmed §5 checks + deleted old events. (moved here from progress.md)
+
 - **2026-12-17:** Event log moved to `users/{uid}/events` ([guides/events-per-user.md](guides/events-per-user.md)): `EventRepo` changed by user; docstrings, HANDOFF §5, feedback-flow.md, Slice 3 guide updated by Claude. Tests: 94 pass, same 4 stale `test_api.py`. (moved here from progress.md)
 
 ### 2026-12-15: Slice 3 backend written (moved here from the newer progress.md)

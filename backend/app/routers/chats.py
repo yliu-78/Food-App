@@ -117,4 +117,4 @@ async def clear_chat(chat: ExistingChat, uid: CurrentUser, repo: RepoDep) -> Cha
     To implement (Slice 4, step 3): `return await repo.clear_chat(uid, chat.id)`.
     `ExistingChat` already sent the 404 for an unknown (or another user's) chat.
     """
-    raise HTTPException(501, NOT_IMPLEMENTED)
+    return await repo.clear_chat(uid, chat.id)

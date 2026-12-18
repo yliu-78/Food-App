@@ -70,7 +70,29 @@ class ChatRepo:
         Events are NOT touched: their item_features snapshot means learned tastes
         survive the recipe being deleted.
         """
-        raise NotImplementedError("Slice 4, step 3")
+        # 1. Recipes. They live in users/{uid}/recipes (not under the chat), so we
+        #    find this chat's ones with a query on the chat_id field.
+        query = self._recipes(uid).where(
+            filter=firestore.FieldFilter("chat_id", "==", chat_id))
+        async for d in query.stream():
+            # d is a DocumentSnapshot (a read-only copy of the data);
+            # d.reference is its DocumentReference (the address, which can write).
+            recipe = StoredRecipe(id=d.id, **d.to_dict())
+            if recipe.user_state.saved:
+                await d.reference.update({"chat_id": None})   # only this field changes
+            else:
+                await d.reference.delete()
+
+        # 2. Messages: deletes every doc in users/{uid}/chats/{chat_id}/messages.
+        #    The chat doc itself is the parent, not part of this collection, so it stays.
+        await self.db.recursive_delete(self._messages(uid, chat_id))
+
+        # 3. Reset the counter; bumping updated_at moves the chat to the top of the sidebar.
+        await self._chats(uid).document(chat_id).update(
+            {"recipe_count": 0, "updated_at": datetime.now(UTC)})
+
+        # 4. Read it back so the response is exactly what's stored.
+        return await self.get_chat(uid, chat_id)
 
     async def touch_chat(self, uid: str, chat_id: str, *, title: str | None = None,
                          new_recipe: bool = False) -> None:
@@ -131,7 +153,8 @@ class ChatRepo:
             # limit has to come AFTER the sort: a Firestore .limit() here would keep
             # an arbitrary N recipes, not the N most recently saved.
             query = self._recipes(uid).where(
-                filter=firestore.FieldFilter("user_state.saved", "==", True))
+                filter=firestore.FieldFilter("user_state.saved", "==", True)
+                )
             recipes = [StoredRecipe(id=d.id, **d.to_dict()) async for d in query.stream()]
             # `or r.created_at`: Python can't compare None with a datetime, so a
             # saved recipe that somehow has no saved_at would crash the sort.
@@ -241,7 +264,8 @@ class EventRepo:
         The features doc must go too: it's derived from the events, so keeping it
         would keep the learned tastes the user asked to forget.
         """
-        raise NotImplementedError("Slice 4, step 4")
+        await self.db.recursive_delete(self._events(uid))    # every doc in users/{uid}/events
+        await self._features().document(uid).delete()        # deleting a missing doc is a no-op
 
 class ProfileRepo:
     def __init__(self, client: firestore.AsyncClient):
@@ -296,5 +320,5 @@ class ProfileRepo:
         deletes every descendant, then the document itself.
         user_features/{uid} lives outside users/{uid}: EventRepo.delete_all removes it.
         """
-        raise NotImplementedError("Slice 4, step 4")
+        await self.db.recursive_delete(self._user(uid))
 

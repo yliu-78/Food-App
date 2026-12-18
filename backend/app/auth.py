@@ -15,6 +15,7 @@ Authorization header is treated as "dev-user", so /docs and curl keep working
 without signing in. A request that does send a token is always verified.
 """
 
+import asyncio
 import os
 from typing import Annotated
 
@@ -81,4 +82,7 @@ async def delete_auth_user(uid: str) -> None:
     Locally that's you (Owner). On Cloud Run it's the service account, which needs
     the "Firebase Authentication Admin" role (guide step 8).
     """
-    raise NotImplementedError("Slice 4, step 4")
+    try:
+        await asyncio.to_thread(fb_auth.delete_user, uid, app=_firebase_app())
+    except fb_auth.UserNotFoundError:
+        pass   # "dev-user" (DEV_AUTH) has no Auth account; a retry finds it gone
