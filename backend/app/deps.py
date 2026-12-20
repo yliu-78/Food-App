@@ -33,8 +33,8 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, HTTPException, Request
 
 from backend.app.auth import CurrentUser
-from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo
-from backend.app.models import Chat
+from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo, UsageRepo
+from backend.app.models import Chat, UsageInfo
 
 if TYPE_CHECKING:  # editor-only import; at runtime this would be circular
     from backend.app.main import Main
@@ -54,10 +54,14 @@ def get_events(request: Request) -> EventRepo:
     # (guide step 2). Until then a route using EventsDep fails with AttributeError → 500.
     return request.app.state.events
 
+def get_usage(request: Request) -> UsageRepo:
+    return request.app.state.usage
+
 MainDep = Annotated["Main", Depends(get_main)]
 RepoDep = Annotated[ChatRepo, Depends(get_repo)]
 ProfileDep = Annotated[ProfileRepo, Depends(get_profile)]
 EventsDep = Annotated[EventRepo, Depends(get_events)]
+UsageDep = Annotated[UsageRepo, Depends(get_usage)]
 
 
 async def existing_chat(chat_id: str, uid: CurrentUser, repo: RepoDep) -> Chat:
@@ -71,5 +75,29 @@ async def existing_chat(chat_id: str, uid: CurrentUser, repo: RepoDep) -> Chat:
 ExistingChat = Annotated[Chat, Depends(existing_chat)]
 
 
+async def use_generation(chat: ExistingChat, uid: CurrentUser, usage: UsageDep) -> UsageInfo:
+    """Lets a message through only if the user has some left today (Slice 5, step 2c).
 
+    User: after 30 messages, Send shows "You've used today's recipes. More tomorrow."
+    Goal: the gate in front of Gemini. A dependency runs BEFORE the stream opens, so
+    it can still answer with a real 429; inside the stream the 200 is already sent.
+    Called by: FastAPI, on every POST /chats/{id}/messages, once send_message has a
+    parameter `usage: UseGeneration`.
 
+    In (all filled in by FastAPI):
+         chat   not used in the body. Asking for it makes the 404 check run first, so
+                a message to an unknown chat doesn't cost the user one of their 30.
+         uid    who is sending, from the sign-in token
+         usage  the UsageRepo
+    Out: UsageInfo, with this message already counted. send_message uses it to work
+         out how many are left.
+    Error: at the limit, raise HTTPException(429, "rate_limited") with the header
+         "Retry-After": the seconds until the counter resets, as a string.
+
+    What to do: call `usage.use_one(uid)`. If it gives a UsageInfo, return it. If it
+    gives None, get `resets_at` from `usage.get(uid)`, work out the whole seconds
+    from now until then (at least 1), and raise the 429.
+    """
+    raise NotImplementedError("Slice 5, step 2c")
+
+UseGeneration = Annotated[UsageInfo, Depends(use_generation)]

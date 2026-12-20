@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from google.adk.agents import LlmAgent
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.planners import BuiltInPlanner
@@ -37,6 +37,10 @@ class AgentReply(BaseModel):
     schema format rejects; a plain union becomes `anyOf`, which it accepts. Pydantic
     still picks the right class when parsing, because each `kind` is a different Literal.
     """
+    # A malformed reply must not be quoted in the validation error: it would end up in
+    # the logs. Covers the nested models too.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     content: RecipeReply | TextContent
 
 

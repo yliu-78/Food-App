@@ -9,7 +9,6 @@ Scripts and evals can create their own `Main()` without starting the server.
 """
 
 import asyncio
-import json
 import logging
 import os
 import time
@@ -50,9 +49,10 @@ from backend.app.agents.memory.tools import MemoryTools
 from backend.app.profile_context import build_profile_context
 from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
-from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo
+from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo, UsageRepo
 from backend.app.events import new_event
 from backend.app.chat_history import latest_recipe_id, render_history
+from backend.app.logging_setup import setup_logging
 
 from collections.abc import AsyncIterator
 from backend.app.agents.food_agent.agent import RecipeReply
@@ -60,12 +60,13 @@ from backend.app.models import (AllergenCheck, ChatMessage, DoneEvent, ErrorEven
     GenerationMetadata, MessageContent, MessageEvent, RecipeContent, SendMessageRequest,
     StatusEvent, StoredRecipe, StreamEvent, TextContent, ThinkingEvent)
 
+setup_logging()
 logger = logging.getLogger("food_app.agent")
 
 APP_NAME = "food_app"
 DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # used only when Main has no ProfileRepo
 PIPELINE_VERSION = "food_agent_v0"
-DAILY_LIMIT = 30  # real counter in Slice 5
+DAILY_LIMIT = 30  # Slice 5, step 2a: replace with `from backend.app.config import DAILY_LIMIT`
 
 def progress_events(event: Event) -> list[StreamEvent]:
     """One ADK event -> what the user should see of it while they wait.
@@ -112,9 +113,34 @@ class Main:
             app_name=APP_NAME, agent=self.food_agent, session_service=self.sessions
         )
 
-    async def handle_message(self, uid: str, chat: Chat, body: SendMessageRequest
-                             ) -> AsyncIterator[StreamEvent]:
+    async def handle_message(self, uid: str, chat: Chat, body: SendMessageRequest,
+                             usage_remaining: int = DAILY_LIMIT) -> AsyncIterator[StreamEvent]:
+        """One user message, from Send to the finished reply.
+
+        Called by: the send_message route, which passes each event on to the browser.
+
+        In:  uid              who sent it
+             chat             the session it belongs to (already checked to exist)
+             body             the typed text, plus the optional servings / max minutes
+             usage_remaining  messages left today, with this one already counted
+        Out: yields StreamEvents as things happen: the saved user message, progress,
+             the assistant's message, then `done` (or `error`, then nothing more).
+
+        To change in Slice 5:
+        - Step 2d (daily limit): use `usage_remaining` in the DoneEvent at the end,
+          instead of DAILY_LIMIT. The screen's counter updates from it.
+        - Step 3a (saved runs): pass `chat_id=chat.id` to stream_agent, so runs can be
+          grouped per session. The two `fake_stream` functions in the tests then need a
+          `chat_id=None` parameter.
+        - Step 3d (saved runs): where `parent_recipe_id` is set, the user asked to
+          change a recipe. Log that as a hint it wasn't quite right: get the parent
+          with `self.repo.get_recipe(uid, <parent id>)` and, if both it and self.events
+          exist, add `new_event(uid, "regenerate", parent, request_id=request_id)`.
+          The event is about the OLD recipe; the new one gets its own impression.
+        """
         started = time.monotonic()
+        request_id = uuid.uuid4().hex  # one id for the whole request: ties its log lines together
+        log_fields = {"request_id": request_id, "chat_id": chat.id}
 
         # TODO Slice 4, step 6a: load the chat's EARLIER messages here, before step 1
         # saves the new one (else the new message would also show up in its own history):
@@ -136,13 +162,14 @@ class Main:
         try:
             profile = await self.load_profile_context(uid)
             # TODO Slice 4, step 6b: pass `history=history` to stream_agent.
-            async for item in self.stream_agent(uid=uid, text=prompt, profile=profile, 
-                                                chat_history=history):
+            async for item in self.stream_agent(uid=uid, text=prompt, profile=profile,
+                                                request_id=request_id, chat_history=history):
                 if isinstance(item, dict):  # the last item: the finished result
                     reply, trace = item["reply"], item["trace"]
                 else:  # progress: pass it straight on to the browser
                     yield item
             if reply is None:
+                logger.error("no reply produced", extra={"fields": log_fields})
                 yield ErrorEvent(code="generation_failed", message="No reply was produced.")
                 return
 
@@ -171,7 +198,8 @@ class Main:
                 new_recipe=is_recipe,
             )
         except Exception:
-            logger.exception("handle_message failed")  # an agent failure's trace is already recorded (stream_agent)
+            # An agent failure's trace is already recorded (stream_agent); this adds the traceback.
+            logger.exception("handle_message failed", extra={"fields": log_fields})
             yield ErrorEvent(code="generation_failed", message="Something went wrong. Please try again.")
             return
         yield MessageEvent(message=assistant_msg)
@@ -230,10 +258,27 @@ class Main:
 
     async def stream_agent(
         self, uid: str, text: str, profile: str, request_id: str | None = None, 
-        chat_history: str = ""
+        chat_history: str = "", chat_id: str | None = None
     ) -> AsyncIterator[StreamEvent | dict[str, Any]]:
         """Run food_agent, yielding ThinkingEvent / StatusEvent while it works and,
-        as the LAST item, the result dict described in run_agent."""
+        as the LAST item, the result dict described in run_agent.
+
+        In:  uid, text      who is asking, and what
+             profile        the profile and memory notes, as text for the prompt
+             request_id     one id for the whole request; made up here if None
+             chat_history   the earlier messages, as text for the prompt
+             chat_id        the session, only stored with the run; None from scripts
+
+        To change in Slice 5, step 3 (saved runs):
+        - 3a: pass `chat_id` on to build_trace.
+        - 3c: in the `finally`, after record_trace, save the full trace with
+          `await self.events.add_run(trace)`. Three rules:
+            * only if self.events exists (scripts and tests run without it);
+            * not when error == "disconnected": a cancelled request can't finish
+              another network call;
+            * inside its own try / except Exception that logs the failure with
+              logger.exception: saving a run must never cost the user their recipe.
+        """
         # TODO Slice 4, step 6b: new keyword parameter `history: str = ""` (default, so
         # run_agent, scripts and tests keep working), stored in the state below as
         # "chat_history": history. Optionally pass it through run_agent the same way.
@@ -256,8 +301,13 @@ class Main:
             ):
                 for progress in progress_events(event):
                     yield progress
+        except (asyncio.CancelledError, GeneratorExit):
+            # The browser went away (phone locked, tab closed), so Python stops this
+            # generator. `except Exception` doesn't catch these two.
+            error = "disconnected"
+            raise  # always re-raise: swallowing a cancellation leaves the task hanging
         except Exception as e:
-            error = repr(e)
+            error = f"{type(e).__name__}: {e}"
             raise
         finally:
             # Runs on success AND failure: failed runs are the traces you most want.
@@ -285,7 +335,24 @@ class Main:
         request_id: str,
         latency_ms: int,
         error: str | None,
+        chat_id: str | None = None,
     ) -> AgentTrace:
+        """Boil a finished ADK session down to one AgentTrace: tokens, tools, time, errors.
+
+        Called by: stream_agent, after every run, failed ones included.
+
+        In:  session     the finished ADK session; None if it was never created
+             uid, request_id, chat_id   who, which request, which chat session
+             latency_ms  how long the run took
+             error       "ErrorType: text", "disconnected", or None if it went fine
+        Out: the AgentTrace. Nothing is saved or logged here.
+
+        To change in Slice 5, after adding `chat_id: str | None = None` and
+        `cost_usd: float | None = None` to AgentTrace (models/trace.py):
+        - Step 3a: fill in `chat_id`.
+        - Step 3b: at the end, once the tokens are summed, set `trace.cost_usd` with
+          cost_usd() from backend.app.config.
+        """
         trace = AgentTrace(
             request_id=request_id,
             uid=uid,
@@ -319,9 +386,11 @@ class Main:
         return trace
 
     def record_trace(self, trace: AgentTrace) -> None:
-        """Where a finished trace goes. Summary only to the logs (no user content).
-        TODO (part B, db.py): save the full trace to users/{uid}/runs/{request_id}."""
-        logger.info("agent_run %s", json.dumps(trace.summary()))
+        """Writes the one log line per run. Summary only (no user content); stream_agent
+        saves the full trace to users/{uid}/runs (Slice 5, step 3c)."""
+        level = (logging.INFO if trace.error is None
+                 else logging.WARNING if trace.error == "disconnected" else logging.ERROR)
+        logger.log(level, "agent_run", extra={"fields": trace.summary()})
 
     async def close(self) -> None:
         await self.food_agent_runner.close()
@@ -336,6 +405,7 @@ async def lifespan(app: FastAPI):
     app.state.repo = ChatRepo(client)
     app.state.profiles = ProfileRepo(client)
     app.state.events = EventRepo(client)
+    app.state.usage = UsageRepo(client)
 
     # Cloud Trace: export ADK's spans to Google Cloud. Off locally; on in production
     # via ENABLE_CLOUD_TRACE in infra/cloudrun-env.yaml. Message content in spans is
@@ -370,7 +440,7 @@ app.add_middleware(
 
 # Each router module groups the endpoints for one resource. include_router adds
 # them to the app, which is also what puts them in /openapi.json and /docs.
-# TODO: exception handlers that return ErrorResponse (see app/errors.py).
+# TODO Slice 5, step 2e: call install_error_handlers(app) (see app/errors.py).
 for module in (me, profile, vocab, chats, recipes, feedback):
     app.include_router(module.router)
 

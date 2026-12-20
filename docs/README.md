@@ -16,6 +16,8 @@
 - [slice2-profile.md](guides/slice2-profile.md): Slice 2: `GET /me` → onboarding form or chat, `PUT /profile`, `GET /vocab`, and checking the profile changes the recipe.
 - [slice4-library.md](guides/slice4-library.md): Slice 4: Saved list + count, memory notes routes, Clear session, clear history / delete profile (`recursive_delete`, subcollections, Auth delete + IAM), export, chat history as agent context + the `recipe-tweaks` skill (`parent_recipe_id` set by code).
 - [slice3-feedback-and-events.md](guides/slice3-feedback-and-events.md): Slice 3: how event sourcing works here (event log → `user_state` → `user_features` → prompt), the `RecipeUserState.apply` reducer, `EventRepo`, save/feedback/view routes, impressions, `features.rebuild()`, `recommend/` protocols + heuristics, the frontend buttons.
+- [slice5-pilot-ready.md](guides/slice5-pilot-ready.md): Slice 5: JSON logs, the daily limit (Firestore transaction, 429 before the stream, error handlers), `runs/` with cost per request, frontend counter / error pages / manifest, budget + error alerts, and the gate to pass before inviting pilots.
+- [monitoring-plan.md](guides/monitoring-plan.md): **plan, not yet steps**: the three monitoring layers (real-time telemetry, standardised evals, judging chat logs), how Firestore / logs / Cloud Trace split the work, decided groundwork + privacy, GCP built-ins to evaluate, open questions on what to measure.
 - [events-per-user.md](guides/events-per-user.md): moving the event log from top-level `events/` to `users/{uid}/events/`: why (per-user reads/deletes, pooled export via `collection_group`), the `EventRepo` change, docs to update, checks, and notes for clear-history / delete-profile / security rules.
 
 ## handovers/

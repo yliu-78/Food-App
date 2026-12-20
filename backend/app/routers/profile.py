@@ -12,7 +12,7 @@ from backend.app.auth import CurrentUser, delete_auth_user
 from backend.app.errors import errors
 from backend.app.models import ChatDetail, DataExport, ProfileUpdate, UserProfile
 from backend.app.models.memory import MemoryEntry
-from backend.app.deps import EventsDep, ProfileDep, RepoDep
+from backend.app.deps import EventsDep, ProfileDep, RepoDep, UsageDep
 
 # Every route's path is relative to the prefix, so "" is /profile itself.
 router = APIRouter(prefix="/profile", tags=["profile"])
@@ -94,6 +94,10 @@ async def export_profile(
                           events=await events.list_events(uid))
     `email=None`: current_user only returns the uid (the email is in the token's
     claims; not needed for the pilot).
+
+    To add (Slice 5, step 3c): `runs=await events.list_runs(uid)`, after adding the
+    field `runs: list[AgentTrace] = []` to DataExport (models/export.py). Runs hold
+    the user's own text, so the download has to include them.
     """
     profile = await profiles.get_profile(uid=uid)
     memories = await profiles.list_memories(uid=uid)
@@ -133,7 +137,8 @@ async def clear_activity(uid: CurrentUser, events: EventsDep) -> None:
 
 
 @router.delete("", status_code=204, responses=errors(401))
-async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsDep) -> None:
+async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsDep,
+                         usage: UsageDep) -> None:
     """Deletes the account and everything in it.
 
     User: Profile → Data and privacy → "Delete profile" → confirm. They're signed
@@ -148,7 +153,9 @@ async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsD
         await delete_auth_user(uid)       # the sign-in account, LAST
     Auth last: if a Firestore delete fails, the user can still sign in and press
     the button again. Auth first would leave data nobody can reach to delete.
-    (usage/{uid}_* doesn't exist until Slice 5; add it then.)
+
+    To add (Slice 5, step 2d): `await usage.delete_all(uid)`, before delete_auth_user.
+    The daily counters live outside users/{uid}, so delete_user doesn't reach them.
     """
     await events.delete_all(uid)
     await profiles.delete_user(uid)

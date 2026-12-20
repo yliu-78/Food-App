@@ -10,6 +10,7 @@ JSON strings (ADK's Event.model_dump_json) because Firestore rejects arrays nest
 directly in arrays, and strings load straight back with Event.model_validate_json.
 """
 
+import re
 from datetime import datetime
 
 from pydantic import BaseModel
@@ -22,9 +23,9 @@ class AgentTrace(BaseModel):
     model: str
     adk_version: str  # Event's shape changes between ADK versions
     latency_ms: int
-    error: str | None = None  # set when the run raised
+    error: str | None = None  # "ErrorType: text" when the run raised, or "disconnected"
 
-    # Summary: cheap to query, and safe to log (no user content).
+    # Summary: cheap to query. All safe to log except search_queries (see summary()).
     skills_loaded: list[str] = []  # load_skill calls; also what the routing evals check
     tool_calls: list[str] = []  # every function call, in order (Search isn't one: see search_queries)
     search_queries: list[str] = []  # from grounding_metadata: Search runs inside Gemini
@@ -37,5 +38,11 @@ class AgentTrace(BaseModel):
     events: list[str] = []  # one ADK Event JSON string per event, oldest first
 
     def summary(self) -> dict:
-        """The fields that are safe to send to Cloud Logging."""
-        return self.model_dump(mode="json", exclude={"final_state", "events"})
+        """The fields that are safe to send to Cloud Logging. `search_queries` says
+        something about the user and `error` can quote the model's output, so the log
+        gets a count and the error's type instead."""
+        fields = self.model_dump(
+            mode="json", exclude={"final_state", "events", "search_queries", "error"})
+        fields["searches"] = self.tool_calls.count("google_search_agent")
+        fields["error_type"] = re.match(r"\w*", self.error).group() if self.error else None
+        return fields

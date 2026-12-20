@@ -4,9 +4,11 @@ the session is built by hand from the same Event objects a real run produces."""
 import asyncio
 from datetime import UTC, datetime
 
+import pytest
 from google.adk.events import Event
 from google.adk.sessions import Session
 from google.genai import types
+from pydantic import ValidationError
 
 from backend.app.agents.food_agent.agent import AgentReply
 from backend.app.main import Main, progress_events
@@ -55,6 +57,49 @@ def test_trace_summary_has_no_user_content():
     summary = trace.summary()
     assert "events" not in summary and "final_state" not in summary
     assert "peanuts" not in str(summary)
+    assert "pad thai" not in str(summary)  # search queries
+
+
+def test_trace_summary_logs_the_error_type_not_its_text():
+    trace = Main().build_trace(None, "u1", "r", 1, error="ValidationError: got 'peanut soup'")
+    assert trace.summary()["error_type"] == "ValidationError"
+    assert "peanut" not in str(trace.summary())
+
+
+def test_malformed_reply_is_not_quoted_in_the_error():
+    with pytest.raises(ValidationError) as e:
+        AgentReply.model_validate({"content": {"kind": "recipe", "message": "m",
+                                               "recipe": {"title": ["peanut soup"]}}})
+    assert "peanut" not in str(e.value)
+
+
+class FakeRunner:
+    """Stands in for the ADK Runner: one thinking event, then hangs until cancelled."""
+    async def run_async(self, **kwargs):
+        yield Event(author="food_agent", partial=True, content=types.Content(
+            role="model", parts=[types.Part(text="Hmm", thought=True)]))
+        await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("how", ["cancelled while waiting", "closed between events"])
+def test_a_dropped_connection_is_logged_as_disconnected(how):
+    main, traces = Main(), []
+    main.food_agent_runner, main.record_trace = FakeRunner(), traces.append
+
+    async def run():
+        stream = main.stream_agent("u1", "hi", "profile", "r1")
+        await anext(stream)
+        if how == "closed between events":
+            await stream.aclose()
+            return
+        waiting = asyncio.ensure_future(anext(stream))
+        await asyncio.sleep(0)  # let it reach the sleep inside FakeRunner
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+
+    asyncio.run(run())
+    assert [t.error for t in traces] == ["disconnected"]
 
 
 def test_build_trace_without_session():

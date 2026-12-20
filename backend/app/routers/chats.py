@@ -99,6 +99,13 @@ async def send_message(
     Backend: saves the user message, loads the profile + memory notes, runs the
     agent, saves the recipe and the reply. 404/429 come back before the stream
     starts; anything failing after that arrives as an `error` event.
+
+    To implement (Slice 5, step 2d), once use_generation in deps.py works:
+        1. Add the parameter `usage: UseGeneration`. That alone switches the daily
+           limit on: FastAPI now runs use_generation before this function.
+        2. Pass `usage_remaining=usage.limit - usage.used` to handle_message, so the
+           `done` event carries the real number left.
+    (Not added yet, because until use_generation is written every Send would fail.)
     """
     async for event in main.handle_message(uid, chat, body):
         yield event
