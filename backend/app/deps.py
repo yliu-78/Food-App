@@ -29,6 +29,7 @@ import main.py (circular; hence `Main` is only imported under TYPE_CHECKING and
 written as the string "Main"). Overrides also make swapping in fakes trivial.
 """
 from typing import TYPE_CHECKING, Annotated
+from datetime import datetime, UTC
 
 from fastapi import Depends, HTTPException, Request
 
@@ -75,7 +76,7 @@ async def existing_chat(chat_id: str, uid: CurrentUser, repo: RepoDep) -> Chat:
 ExistingChat = Annotated[Chat, Depends(existing_chat)]
 
 
-async def use_generation(chat: ExistingChat, uid: CurrentUser, usage: UsageDep) -> UsageInfo:
+async def use_generation(chat: ExistingChat, uid: CurrentUser, usage: UsageDep) -> HTTPException | UsageInfo:
     """Lets a message through only if the user has some left today (Slice 5, step 2c).
 
     User: after 30 messages, Send shows "You've used today's recipes. More tomorrow."
@@ -98,6 +99,11 @@ async def use_generation(chat: ExistingChat, uid: CurrentUser, usage: UsageDep) 
     gives None, get `resets_at` from `usage.get(uid)`, work out the whole seconds
     from now until then (at least 1), and raise the 429.
     """
-    raise NotImplementedError("Slice 5, step 2c")
+    if (usage_info := await usage.use_one(uid)) is None:
+        resets_at = (await usage.get(uid)).resets_at
+        seconds = int((resets_at - datetime.now(UTC)).total_seconds())
+        raise HTTPException(429, "rate_limited", headers={"Retry-After": str(max(seconds, 1))})
+    else:
+        return usage_info
 
 UseGeneration = Annotated[UsageInfo, Depends(use_generation)]

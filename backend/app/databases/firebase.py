@@ -10,10 +10,11 @@ Layout (HANDOFF §5):
     usage/{uid}_{yyyymmdd}                         {uid, count}: messages sent that UTC day (Slice 5)
 """
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 
 from google.cloud import firestore
 
+from backend.app.config import DAILY_LIMIT
 from backend.app.models.profile import UserProfile, ProfileUpdate
 from backend.app.models.memory import MemoryEntry, MAX_MEMORIES
 from backend.app.models import (Chat, ChatMessage, Event, MessageContent, RecipeUserState,
@@ -247,11 +248,8 @@ class EventRepo:
 
         In:  uid, the user.
         Out: the reference to the collection users/{uid}/runs.
-
-        Same one-liner as `_events`, with "runs" at the end. A reference is only an
-        address: nothing is read yet, so no await.
         """
-        raise NotImplementedError("Slice 5, step 3c")
+        return self.db.collection("users").document(uid).collection("runs")
 
     async def add_run(self, trace: AgentTrace) -> None:
         """Save the full record of one agent run (Slice 5, step 3c).
@@ -264,12 +262,8 @@ class EventRepo:
              request_id, so nothing else is needed.
         Out: nothing. If Firestore fails, let the exception through: the caller
              catches it, so the user still gets their recipe.
-
-        What to do: in `_runs(trace.uid)`, write a document whose id is
-        `trace.request_id`, containing `trace.model_dump()`. Same pattern as
-        add_event: keep request_id and uid inside the fields too.
         """
-        raise NotImplementedError("Slice 5, step 3c")
+        await self._runs(trace.uid).document(trace.request_id).set(trace.model_dump())
 
     async def list_runs(self, uid: str) -> list[AgentTrace]:
         """All of one user's saved runs, oldest first (Slice 5, step 3c).
@@ -279,11 +273,9 @@ class EventRepo:
 
         In:  uid, the user.
         Out: a list of AgentTrace, sorted by `created_at`. Empty list if there are none.
-
-        What to do: same as list_events, but on `_runs(uid)`, ordered by
-        "created_at", and turning each document into an AgentTrace.
         """
-        raise NotImplementedError("Slice 5, step 3c")
+        query = self._runs(uid).order_by("created_at")
+        return [AgentTrace.model_validate(d.to_dict()) async for d in query.stream()]
 
     # --- derived features ---
     async def get_features(self, uid: str) -> UserFeatures | None:
@@ -307,16 +299,15 @@ class EventRepo:
         """Delete every event of this user AND user_features/{uid} (Slice 4, step 4).
 
         The ONLY place events are ever deleted: the user's own "Clear history" and
-        "Delete profile". Two awaits:
+        "Delete profile". Three awaits:
             await self.db.recursive_delete(self._events(uid))     # the whole subcollection
+            await self.db.recursive_delete(self._runs(uid))       # saved runs hold the user's text
             await self._features().document(uid).delete()          # no error if it's missing
         The features doc must go too: it's derived from the events, so keeping it
         would keep the learned tastes the user asked to forget.
-
-        To add (Slice 5, step 3c): one more recursive_delete, for `self._runs(uid)`.
-        Runs hold the user's text, so "Clear history" must remove them as well.
         """
         await self.db.recursive_delete(self._events(uid))    # every doc in users/{uid}/events
+        await self.db.recursive_delete(self._runs(uid))      # every doc in users/{uid}/runs
         await self._features().document(uid).delete()        # deleting a missing doc is a no-op
 
 class ProfileRepo:
@@ -411,13 +402,9 @@ def _next_reset() -> datetime:
     In:  nothing; it looks at the current time.
     Out: the next midnight in UTC, as a datetime WITH a timezone (subtracting a
          datetime without one from `datetime.now(UTC)` raises a TypeError).
-
-    What to do: take today's UTC date, add one day, and combine it with 00:00 and
-    UTC: `datetime.combine(<date>, time.min, UTC)`. Import `time` and `timedelta`
-    from datetime.
     """
-
-    raise NotImplementedError("Slice 5, step 2b")
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, time.min, UTC)  # time.min is 00:00
 
 
 class UsageRepo:
@@ -440,12 +427,9 @@ class UsageRepo:
         In:  uid, the user.
         Out: the reference to the document usage/{uid}_{yyyymmdd}, for example
              usage/abc123_20261220. Only an address: nothing is read, so no await.
-
-        What to do: format the current UTC time (`datetime.now(UTC)`) as yyyymmdd
-        with strftime("%Y%m%d"), and build the document reference from that.
         """
-        
-        raise NotImplementedError("Slice 5, step 2b")
+        day = datetime.now(UTC).strftime("%Y%m%d")  # e.g. "20261220"
+        return self.db.collection("usage").document(f"{uid}_{day}")
 
     async def get(self, uid: str) -> UsageInfo:
         """How much of today's allowance is used, without using any (Slice 5, step 2b).
@@ -458,11 +442,10 @@ class UsageRepo:
                used       the document's `count`, or 0 if there is no document yet
                limit      DAILY_LIMIT (from backend.app.config)
                resets_at  _next_reset()
-
-        What to do: read `_today(uid)` once and build the UsageInfo. Never write
-        here: loading the page must not cost the user a message.
         """
-        raise NotImplementedError("Slice 5, step 2b")
+        snap = await self._today(uid).get()
+        used = snap.get("count") if snap.exists else 0  # no document = nothing sent today
+        return UsageInfo(used=used, limit=DAILY_LIMIT, resets_at=_next_reset())
 
     async def use_one(self, uid: str) -> UsageInfo | None:
         """Use up one message from today's allowance, if there is one left (Slice 5, step 2b).
@@ -473,13 +456,13 @@ class UsageRepo:
         In:  uid, the user.
         Out: UsageInfo with the count AFTER adding this message (used=1 for the
              first one today), or None if the user was already at the limit.
-
-        What to do: call `_increment` with a new transaction (`self.db.transaction()`),
-        today's document, the uid and DAILY_LIMIT. Pass a None straight on;
-        otherwise put the new count in a UsageInfo, as in `get`.
-        It doesn't raise the 429 itself: repos know about Firestore, not about HTTP.
         """
-        raise NotImplementedError("Slice 5, step 2b")
+        # `tx` is the first argument here; the decorator on _increment starts it, commits
+        # it, and reruns the function if another request changed the document meanwhile.
+        used = await _increment(self.db.transaction(), self._today(uid), uid, DAILY_LIMIT)
+        if used is None:  # already at the limit; the caller turns this into a 429
+            return None
+        return UsageInfo(used=used, limit=DAILY_LIMIT, resets_at=_next_reset())
 
     async def delete_all(self, uid: str) -> None:
         """Delete every daily counter this user has (Slice 5, step 2b).
@@ -491,9 +474,7 @@ class UsageRepo:
 
         In:  uid, the user.
         Out: nothing. A user with no counters is fine, not an error.
-
-        What to do: query the `usage` collection where the field `uid` equals this
-        uid, and delete each document found (`await d.reference.delete()`, as in
-        ChatRepo.clear_chat).
         """
-        raise NotImplementedError("Slice 5, step 2b")
+        query = self.db.collection("usage").where(filter=firestore.FieldFilter("uid", "==", uid))
+        async for d in query.stream():   # one document per day the user sent something
+            await d.reference.delete()

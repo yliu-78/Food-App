@@ -40,6 +40,9 @@ def not_implemented() -> None:
 
 # --- Every error in the same shape (Slice 5, feature 4) -----------------------
 
+# Status code -> the stable `code` the frontend switches on. Anything else -> "error".
+_CODES = {401: "unauthenticated", 404: "not_found", 429: "rate_limited"}
+
 async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     """Turns any `raise HTTPException(...)` into our ErrorResponse shape (Slice 5, step 2e).
 
@@ -59,7 +62,14 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> JSONRespo
     What to do: build the ErrorResponse and pass its `.model_dump()` to JSONResponse
     as `content`. Pass `headers=exc.headers` on too, or Retry-After gets lost.
     """
-    raise NotImplementedError("Slice 5, step 2e")
+    headers = exc.headers or {}
+    retry_after = headers.get("Retry-After")
+    body = ErrorResponse(
+        code=_CODES.get(exc.status_code, "error"),
+        message=str(exc.detail),
+        retry_after_seconds=int(retry_after) if retry_after else None,
+    )
+    return JSONResponse(body.model_dump(), status_code=exc.status_code, headers=exc.headers)
 
 
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -76,7 +86,11 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     Don't send `exc.errors()` back as it is: it quotes what the user typed. The field
     names alone (each error's "loc") are fine if you want them in the message.
     """
-    raise NotImplementedError("Slice 5, step 2e")
+    # "loc" is a path like ("body", "text"); keep only the field names, never "input".
+    fields = sorted({".".join(str(p) for p in err["loc"]) for err in exc.errors()})
+    body = ErrorResponse(code="validation_error",
+                         message=f"Invalid request: {', '.join(fields)}")
+    return JSONResponse(body.model_dump(), status_code=422)
 
 
 def install_error_handlers(app: FastAPI) -> None:
@@ -94,4 +108,5 @@ def install_error_handlers(app: FastAPI) -> None:
     Use Starlette's class, not FastAPI's: it's the parent, so it also catches the
     404 for an unknown URL, which Starlette raises itself.
     """
-    raise NotImplementedError("Slice 5, step 2e")
+    app.add_exception_handler(StarletteHTTPException, http_error)
+    app.add_exception_handler(RequestValidationError, validation_error)

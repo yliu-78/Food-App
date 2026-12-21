@@ -147,16 +147,11 @@ async def delete_profile(uid: CurrentUser, profiles: ProfileDep, events: EventsD
     Backend: deletes users/{uid} with its memories, chats and recipes, plus events,
     features, usage, and finally the Firebase Auth user. 204, no body.
 
-    To implement (Slice 4, step 4), in this order:
-        await events.delete_all(uid)      # events + user_features/{uid}
-        await profiles.delete_user(uid)   # users/{uid} and every subcollection
-        await delete_auth_user(uid)       # the sign-in account, LAST
-    Auth last: if a Firestore delete fails, the user can still sign in and press
-    the button again. Auth first would leave data nobody can reach to delete.
-
-    To add (Slice 5, step 2d): `await usage.delete_all(uid)`, before delete_auth_user.
-    The daily counters live outside users/{uid}, so delete_user doesn't reach them.
+    Order: Auth last, so if a Firestore delete fails the user can still sign in and
+    press the button again. The daily counters live outside users/{uid}, so
+    delete_user doesn't reach them; usage.delete_all does.
     """
+    await usage.delete_all(uid)
     await events.delete_all(uid)
     await profiles.delete_user(uid)
     await delete_auth_user(uid)

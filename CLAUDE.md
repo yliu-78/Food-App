@@ -13,6 +13,15 @@ This file is loaded automatically at the start of every Claude Code session.
 
 **How to work with me:**
 - **I write most of the code myself**, usually by following a step-by-step guide in `docs/guides/` (e.g. `docs/guides/step2-api-wiring.md`). Your default role is to explain, answer questions and review what I've written. Don't take over and write the step for me unless I ask. When I say which step I'm on, help with that step and don't run ahead.
+- **Give me each coding task as a short requirements list**, not a long docstring. I can't see design decisions you've already made, so state them:
+  - **Job:** one sentence, including any side effect ("adds 1 to the counter").
+  - **Use this:** if a method already does the work, name it first and say what's left ("wrap `usage.use_one(uid)`; turn `None` into a 429"). Wrapping should stay a 3-line task.
+  - **In → out:** one or two concrete examples, including the failure case.
+  - **Changes data?** yes/no, and what.
+  - **Not included:** e.g. connecting it to a route. That's its own task.
+  - **Done when:** what I can check.
+  - For a new pattern, paste a similar finished example into the message, not just a link.
+- **Review my code only against that list.** If a requirement was missing or unclear, say so; don't report it as my mistake. Don't make stubs for tiny private helpers: write those yourself.
 - **Explain the code as we go.** Walk through what actually happens when it runs (e.g. a request's path through FastAPI → dependencies → route → Firestore), and link to the exact files and lines. Explain the framework "magic" in particular: what runs where, when, and why.
 - **Explain from first principles**, using Python, Streamlit, LangGraph or backend analogies. Don't assume frontend, web or cloud vocabulary.
 - **Every new tool, pattern or command gets a short what, why and how it fits** (local vs Cloud Run, etc.), never a bare list of commands.

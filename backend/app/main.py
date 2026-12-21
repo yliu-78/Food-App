@@ -51,6 +51,8 @@ from backend.app.models.trace import AgentTrace
 from backend.app.routers import chats, feedback, me, profile, recipes, vocab
 from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo, UsageRepo
 from backend.app.events import new_event
+from backend.app.errors import install_error_handlers
+from backend.app.config import DAILY_LIMIT
 from backend.app.chat_history import latest_recipe_id, render_history
 from backend.app.logging_setup import setup_logging
 
@@ -66,7 +68,6 @@ logger = logging.getLogger("food_app.agent")
 APP_NAME = "food_app"
 DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # used only when Main has no ProfileRepo
 PIPELINE_VERSION = "food_agent_v0"
-DAILY_LIMIT = 30  # Slice 5, step 2a: replace with `from backend.app.config import DAILY_LIMIT`
 
 def progress_events(event: Event) -> list[StreamEvent]:
     """One ADK event -> what the user should see of it while they wait.
@@ -127,8 +128,6 @@ class Main:
              the assistant's message, then `done` (or `error`, then nothing more).
 
         To change in Slice 5:
-        - Step 2d (daily limit): use `usage_remaining` in the DoneEvent at the end,
-          instead of DAILY_LIMIT. The screen's counter updates from it.
         - Step 3a (saved runs): pass `chat_id=chat.id` to stream_agent, so runs can be
           grouped per session. The two `fake_stream` functions in the tests then need a
           `chat_id=None` parameter.
@@ -204,7 +203,7 @@ class Main:
             return
         yield MessageEvent(message=assistant_msg)
         yield DoneEvent(latency_ms=int((time.monotonic() - started) * 1000),
-                        usage_remaining=DAILY_LIMIT)
+                        usage_remaining=usage_remaining)
 
     async def load_profile_context(self, uid: str) -> str:
         """Profile + memory notes -> the text the agent sees. Built ONCE per request:
@@ -440,7 +439,9 @@ app.add_middleware(
 
 # Each router module groups the endpoints for one resource. include_router adds
 # them to the app, which is also what puts them in /openapi.json and /docs.
-# TODO Slice 5, step 2e: call install_error_handlers(app) (see app/errors.py).
+# Every HTTP / validation error leaves as an ErrorResponse {code, message,
+# retry_after_seconds} instead of FastAPI's {"detail": ...}. See app/errors.py.
+install_error_handlers(app)
 for module in (me, profile, vocab, chats, recipes, feedback):
     app.include_router(module.router)
 

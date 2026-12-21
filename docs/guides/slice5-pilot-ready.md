@@ -11,7 +11,7 @@ Spec: HANDOFF §9 (limits, logs), §10a (monitoring minimum). Behaviour: [api-co
 |---|---|---|
 | **0** Green baseline | `tests/test_api.py`: 4 stale tests | `uv run pytest` is all green |
 | **1** JSON logs | new `logging_setup.py`; `main.py`; `trace.py` `summary()`; `agent.py` (1 line) | one `agent_run` line per message, with no user text in it |
-| **2** Daily limit | new `config.py`; `UsageRepo` in `firebase.py`; `deps.py`; `errors.py` handlers; `chats.py`, `me.py`, `profile.py` | with the limit set to 2, the third message gets a 429 |
+| **2** Daily limit ✅ (code; real-server check pending) | new `config.py`; `UsageRepo` in `firebase.py`; `deps.py`; `errors.py` handlers; `chats.py`, `me.py`, `profile.py` | with the limit set to 2, the third message gets a 429 |
 | **3** Runs + cost | `trace.py`, `config.py`, `EventRepo`, `main.py`, `export.py` | `users/{uid}/runs/{id}` appears, with `cost_usd` |
 | **4** Deploy backend | nothing new | the checks in §4 pass in production |
 | **5** Frontend | nothing: Claude writes it | the browser and phone checks in §5 |
@@ -124,12 +124,12 @@ Page load → get_me → UsageRepo.get → counter on screen
 ```
 | Function | Step | What it does | How it fits |
 |---|---|---|---|
-| [`_increment`](../../backend/app/databases/firebase.py#L379) (written) | 2b | Adds 1, unless already at the limit | The actual enforcement, safe when two messages arrive at once |
-| [`UsageRepo._today`](../../backend/app/databases/firebase.py#L433) | 2b | Finds today's counter document | The date in its name is what makes the limit daily |
-| [`_next_reset`](../../backend/app/databases/firebase.py#L405) | 2b | Gives the next UTC midnight | The "more tomorrow" time |
-| [`UsageRepo.use_one`](../../backend/app/databases/firebase.py#L465) | 2b | Uses up one message | What the gate calls before Gemini runs |
-| [`UsageRepo.get`](../../backend/app/databases/firebase.py#L448) | 2b | Reads the count without changing it | The starting number on page load |
-| [`UsageRepo.delete_all`](../../backend/app/databases/firebase.py#L482) | 2b | Deletes a user's counters | "Delete profile" leaves nothing behind |
+| [`_increment`](../../backend/app/databases/firebase.py#L370) (written) | 2b | Adds 1, unless already at the limit | The actual enforcement, safe when two messages arrive at once |
+| [`UsageRepo._today`](../../backend/app/databases/firebase.py#L421) (written) | 2b | Finds today's counter document | The date in its name is what makes the limit daily |
+| [`_next_reset`](../../backend/app/databases/firebase.py#L396) (written) | 2b | Gives the next UTC midnight | The "more tomorrow" time |
+| [`UsageRepo.use_one`](../../backend/app/databases/firebase.py#L450) (written) | 2b | Uses up one message | What the gate calls before Gemini runs |
+| [`UsageRepo.get`](../../backend/app/databases/firebase.py#L434) (written) | 2b | Reads the count without changing it | The starting number on page load |
+| [`UsageRepo.delete_all`](../../backend/app/databases/firebase.py#L467) (written) | 2b | Deletes a user's counters | "Delete profile" leaves nothing behind |
 | [`use_generation`](../../backend/app/deps.py#L78) | 2c | Lets the message through, or answers 429 | The gate in front of `send_message` |
 | [`send_message`](../../backend/app/routers/chats.py#L87) (change) | 2d | Asks for the gate, passes on the number left | Switches the limit on |
 | [`handle_message`](../../backend/app/main.py#L116) (change) | 2d | Puts the number left in the `done` event | The counter drops after each reply |
@@ -159,10 +159,10 @@ Clear history    → clear_activity → EventRepo.delete_all
 | [`stream_agent`](../../backend/app/main.py#L259) (change) | 3a, 3c | Saves the run when it ends | The one place that sees every run, failed ones too |
 | [`build_trace`](../../backend/app/main.py#L331) (change) | 3a, 3b | Adds the chat id and cost to the record | Creates what gets saved |
 | [`cost_usd`](../../backend/app/config.py#L13) | 3b | Turns tokens into dollars | The cost in both the saved run and the log line |
-| [`EventRepo._runs`](../../backend/app/databases/firebase.py#L245) | 3c | Finds a user's runs collection | Shared by the next three |
-| [`EventRepo.add_run`](../../backend/app/databases/firebase.py#L256) | 3c | Saves one run | The record itself |
-| [`EventRepo.list_runs`](../../backend/app/databases/firebase.py#L274) | 3c | Reads all of a user's runs | For the data download |
-| [`EventRepo.delete_all`](../../backend/app/databases/firebase.py#L306) (change) | 3c | Also deletes runs | "Clear history" and "Delete profile" both use it |
+| [`EventRepo._runs`](../../backend/app/databases/firebase.py#L246) (written) | 3c | Finds a user's runs collection | Shared by the next three |
+| [`EventRepo.add_run`](../../backend/app/databases/firebase.py#L254) (written) | 3c | Saves one run | The record itself |
+| [`EventRepo.list_runs`](../../backend/app/databases/firebase.py#L268) (written) | 3c | Reads all of a user's runs | For the data download |
+| [`EventRepo.delete_all`](../../backend/app/databases/firebase.py#L298) (written) | 3c | Also deletes runs | "Clear history" and "Delete profile" both use it |
 | [`export_profile`](../../backend/app/routers/profile.py#L75) (change) | 3c | Includes runs in the download | Runs hold the user's own text |
 
 Feature 2 (logs) is already written, feature 5 is Claude's, and features 6 and 7 have no functions.
@@ -219,9 +219,9 @@ logger.log(level, "agent_run", extra={"fields": trace.summary()})
 
 **a. [`config.py`](../../backend/app/config.py)** holds `DAILY_LIMIT`, because `deps.py` needs it and can't import `main.py` (circular import). Left to do: in `main.py`, replace the line `DAILY_LIMIT = 30` with `from backend.app.config import DAILY_LIMIT`.
 
-**b. `UsageRepo`** in [firebase.py](../../backend/app/databases/firebase.py#L422). One document per user per day, `usage/{uid}_{yyyymmdd}`, holding `{uid, count}`. The UTC date is in the id, so the counter "resets" by moving to a new document; there's no midnight job. UTC matches UK time in winter, and the reset is at 1am in summer.
+**b. `UsageRepo`** in [firebase.py](../../backend/app/databases/firebase.py#L410). One document per user per day, `usage/{uid}_{yyyymmdd}`, holding `{uid, count}`. The UTC date is in the id, so the counter "resets" by moving to a new document; there's no midnight job. UTC matches UK time in winter, and the reset is at 1am in summer.
 
-`_increment` is written. Write `_next_reset` and the four methods of `UsageRepo`; the docstrings have the rules. Start with `_today` and `_next_reset`, because the others use them. The `@firestore.async_transactional` decorator on `_increment` handles begin, commit and retry.
+✅ **Written by Claude 2026-12-20** and checked against real Firestore. The `@firestore.async_transactional` decorator on `_increment` handles begin, commit and retry.
 
 **c. The gate.** The wiring is done: `app.state.usage` in `lifespan`, and `get_usage` / `UsageDep` in `deps.py`. Write [`use_generation`](../../backend/app/deps.py#L78); this is one way to do it:
 ```python
@@ -278,8 +278,8 @@ Example: 10,000 tokens in and 3,000 out (including thinking) = $0.015 + $0.027 =
 
 **Treat this number as a minimum.** Search runs in a separate sub-agent inside ADK, and ADK throws that sub-agent's token counts away. Search also has its own charge: 5,000 queries a month free, then $14 per 1,000. The billing page is the real total; `cost_usd` is for comparing requests with each other.
 
-**c. Save it.** The stubs `_runs`, `add_run` and `list_runs` are on [`EventRepo`](../../backend/app/databases/firebase.py#L201), because runs follow the same rules as events: append-only, and wiped by "Clear history". Write those three, then:
-- `delete_all`: one more `recursive_delete`, for `_runs(uid)`. "Clear history" and "Delete profile" both call it, so both are covered.
+**c. Save it.** ✅ `_runs`, `add_run` and `list_runs` are written, on [`EventRepo`](../../backend/app/databases/firebase.py#L202), because runs follow the same rules as events: append-only, and wiped by "Clear history". Left for you: `DataExport` and the call in `stream_agent`.
+- `delete_all` (written): one more `recursive_delete`, for `_runs(uid)`. "Clear history" and "Delete profile" both call it, so both are covered.
 - `DataExport`: add `runs: list[AgentTrace] = []` and fill it in `export_profile`.
 
 Then call it in `stream_agent`'s `finally`, after `record_trace`:
@@ -377,7 +377,7 @@ In [api-contract.md](../api-contract.md), change `GET /healthz` to `GET /health`
 ## Checklist
 - [ ] 0 All tests green
 - [x] 1 JSON logs; no user content in the summary; disconnects logged (code done; real-message check pending)
-- [ ] 2 `UsageRepo` (`_increment` written), 429 before the stream, `/me`, delete profile, error handlers
+- [ ] 2 `UsageRepo` (done), 429 before the stream, `/me`, delete profile, error handlers
 - [ ] 3 `runs/` with `chat_id` + `cost_usd`; in export and clear history; `regenerate` event
 - [ ] 4 Backend deployed; `agent_run` fields searchable in Logs Explorer
 - [ ] 5 Frontend: counter, 429, error pages, manifest; installed on a phone
