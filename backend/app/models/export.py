@@ -10,7 +10,7 @@ from backend.app.models.event import Event
 from backend.app.models.memory import MemoryEntry
 from backend.app.models.profile import UserProfile
 from backend.app.models.recipe import StoredRecipe
-
+from backend.app.models.trace import AgentTrace
 
 class DataExport(BaseModel):
     exported_at: datetime
@@ -21,3 +21,4 @@ class DataExport(BaseModel):
     chats: list[ChatDetail]  # each chat with its messages
     recipes: list[StoredRecipe]  # saved and unsaved, with generation metadata
     events: list[Event]
+    runs: list[AgentTrace] = []

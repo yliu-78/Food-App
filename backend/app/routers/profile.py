@@ -107,6 +107,7 @@ async def export_profile(
     ]
     recipes = await repo.list_recipes(uid=uid)
     event_list = await events.list_events(uid=uid)
+    runs = await events.list_runs(uid=uid)
 
     return DataExport(
         exported_at=datetime.now(UTC),
@@ -117,6 +118,7 @@ async def export_profile(
         chats=chat_details,
         recipes=recipes,
         events=event_list,
+        runs=runs
     )
 
 

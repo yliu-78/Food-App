@@ -28,4 +28,8 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int, thinking_tokens:
     together. The prices are per million tokens, so divide by 1_000_000.
     Example: 10,000 in, 2,000 out and 1,000 thinking = 0.015 + 0.027 = 0.042.
     """
-    raise NotImplementedError("Slice 5, step 3b")
+    price = PRICES.get(model)
+    if price is None:
+        return None
+    input_price, output_price = price
+    return (input_tokens * input_price + (output_tokens + thinking_tokens) * output_price) / 1_000_000

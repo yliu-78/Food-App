@@ -68,6 +68,7 @@ Understood: HTTP + JSON between two programs; Pydantic → OpenAPI → TS; model
 | Prompt injection: no filter for the pilot; defence is the design (safety checks in code, tools scoped to the user's own data, `uid` from the token, `sources` system-owned). Model Armor after the pilot | Worst case is an odd recipe for that user only; Model Armor is paid |
 
 ## Log (last 3)
+- **2026-12-20:** Slice 5 step 1: `app/logging_setup.py` (JSON on Cloud Run, text locally, uvicorn errors included), `agent_run` summary without user content, one `request_id` per request, dropped connections logged as `disconnected`. Not yet checked with a real message or deployed.
 - **2026-12-18:** Planned Slice 5 and monitoring: [guides/monitoring-plan.md](../guides/monitoring-plan.md) (3 layers, groundwork, open questions); HANDOFF §10a + §10 trend tracking; Slice 5 row updated.
 - **2026-12-18:** Condensed HANDOFF.md and progress.md (full copies in `archive/*-to-2026-12-18.md`).
 - **2026-12-18:** Slice 4 code complete. Claude restored `EventRepo.delete_all` / `ProfileRepo.delete_user` (were back to stubs in the working copy), wrote step 7 frontend (`/saved`, `/recipes/[id]` with Suspense, `/profile`, Clear session, `NavBar` with saved count, `useSignedIn`, `lib/api.ts` Slice 4 calls) + [learning/library-pages.md](learning/library-pages.md), added `firebaseauth.admin` to `infra/setup.sh`. `pnpm build` passes; 103 tests pass (4 stale `test_api.py`).

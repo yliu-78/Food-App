@@ -79,7 +79,7 @@ Send → [daily limit check] → agent runs → recipe saved → reply shown
 **Goal:** know what each request cost, and have the data to analyse later.
 
 **How it works:**
-- [`build_trace`](../../backend/app/main.py#L331) already collects tokens, tools and latency for each request, but the full record is thrown away afterwards.
+- [`build_trace`](../../backend/app/main.py#L330) already collects tokens, tools and latency for each request, but the full record is thrown away afterwards.
 - Step 3 adds the chat id and a cost (tokens × a price table), then saves the record to `users/{uid}/runs/{request_id}`. If saving fails, the user still gets their recipe.
 - The cost is a minimum, because ADK hides the search sub-agent's tokens.
 - Runs contain user text, so they are included in the data download, and deleted by "Clear history" and "Delete profile".
@@ -132,7 +132,7 @@ Page load → get_me → UsageRepo.get → counter on screen
 | [`UsageRepo.delete_all`](../../backend/app/databases/firebase.py#L467) (written) | 2b | Deletes a user's counters | "Delete profile" leaves nothing behind |
 | [`use_generation`](../../backend/app/deps.py#L78) | 2c | Lets the message through, or answers 429 | The gate in front of `send_message` |
 | [`send_message`](../../backend/app/routers/chats.py#L87) (change) | 2d | Asks for the gate, passes on the number left | Switches the limit on |
-| [`handle_message`](../../backend/app/main.py#L116) (change) | 2d | Puts the number left in the `done` event | The counter drops after each reply |
+| [`handle_message`](../../backend/app/main.py#L117) (change) | 2d | Puts the number left in the `done` event | The counter drops after each reply |
 | [`get_me`](../../backend/app/routers/me.py#L20) (change) | 2d | Returns the real usage | Replaces the fixed 0 / 30 |
 | [`delete_profile`](../../backend/app/routers/profile.py#L140) (change) | 2d | Also deletes the counters | Privacy |
 
@@ -155,9 +155,9 @@ Clear history    → clear_activity → EventRepo.delete_all
 ```
 | Function | Step | What it does | How it fits |
 |---|---|---|---|
-| [`handle_message`](../../backend/app/main.py#L116) (change) | 3a, 3d | Passes the chat id along; logs `regenerate` on a tweak | Groups runs per session; hints that a recipe wasn't right |
-| [`stream_agent`](../../backend/app/main.py#L259) (change) | 3a, 3c | Saves the run when it ends | The one place that sees every run, failed ones too |
-| [`build_trace`](../../backend/app/main.py#L331) (change) | 3a, 3b | Adds the chat id and cost to the record | Creates what gets saved |
+| [`handle_message`](../../backend/app/main.py#L117) (change) | 3a, 3d | Passes the chat id along; logs `regenerate` on a tweak | Groups runs per session; hints that a recipe wasn't right |
+| [`stream_agent`](../../backend/app/main.py#L258) (change) | 3a, 3c | Saves the run when it ends | The one place that sees every run, failed ones too |
+| [`build_trace`](../../backend/app/main.py#L330) (change) | 3a, 3b | Adds the chat id and cost to the record | Creates what gets saved |
 | [`cost_usd`](../../backend/app/config.py#L13) | 3b | Turns tokens into dollars | The cost in both the saved run and the log line |
 | [`EventRepo._runs`](../../backend/app/databases/firebase.py#L246) (written) | 3c | Finds a user's runs collection | Shared by the next three |
 | [`EventRepo.add_run`](../../backend/app/databases/firebase.py#L254) (written) | 3c | Saves one run | The record itself |
@@ -189,13 +189,13 @@ Call `setup_logging()` in `main.py`, just above `logger = logging.getLogger("foo
     model_config = ConfigDict(hide_input_in_errors=True)
 ```
 
-**d. One id for the whole request** ([main.py](../../backend/app/main.py#L116)). In `handle_message`, create `request_id = uuid.uuid4().hex` at the top and pass it to `stream_agent`, which already accepts it. Then use it in the failure log, so that line can be matched with its `agent_run` line:
+**d. One id for the whole request** ([main.py](../../backend/app/main.py#L117)). In `handle_message`, create `request_id = uuid.uuid4().hex` at the top and pass it to `stream_agent`, which already accepts it. Then use it in the failure log, so that line can be matched with its `agent_run` line:
 ```python
 logger.exception("handle_message failed", extra={"fields": {"request_id": request_id, "chat_id": chat.id}})
 ```
 Also log a `logger.error("no reply produced", …)` with the same fields where `reply is None`, which fails silently today.
 
-**e. Notice dropped connections** ([`stream_agent`](../../backend/app/main.py#L259)). If a phone locks mid-generation, the connection drops and Python cancels the generator. `except Exception` doesn't catch that, so the run would be logged as a success. Add this above it:
+**e. Notice dropped connections** ([`stream_agent`](../../backend/app/main.py#L258)). If a phone locks mid-generation, the connection drops and Python cancels the generator. `except Exception` doesn't catch that, so the run would be logged as a success. Add this above it:
 ```python
         except (asyncio.CancelledError, GeneratorExit):
             error = "disconnected"
@@ -260,39 +260,117 @@ An exception handler works like `except SomeError:` around every route: FastAPI 
 
 This is the "groundwork" list from [monitoring-plan.md](monitoring-plan.md). It only **saves** the data. Which metrics to report is still open, and you can decide that later from what's stored.
 
-**a. `AgentTrace`** ([trace.py](../../backend/app/models/trace.py)): add `chat_id: str | None = None` and `cost_usd: float | None = None`. Pass `chat_id` from `handle_message` through `stream_agent` into `build_trace`, with a default of `None` everywhere. The `fake_stream` functions in `test_main.py` and `test_feedback_flow.py` need a `chat_id=None` parameter too.
+### What happens today when you press Send
+1. Your message reaches [`handle_message`](../../backend/app/main.py#L117). It saves your message, then asks [`stream_agent`](../../backend/app/main.py#L258) to run the AI.
+2. `stream_agent` runs the agent. While it works, ADK keeps a notebook (the "session") of everything that happened: each model call, each tool call, and the tokens used.
+3. When the agent finishes, or crashes, `stream_agent` hands that notebook to [`build_trace`](../../backend/app/main.py#L330). That boils it down into one tidy record, the `AgentTrace`: how long it took, how many tokens, which skills and tools were used, and the whole conversation.
+4. [`record_trace`](../../backend/app/main.py#L387) writes **one short line** to the logs from that record: the numbers only, with no user text.
+5. The record is then **thrown away**. The recipe goes back to `handle_message`, which saves it and shows it to the user.
 
-**b. Prices** ([`cost_usd`](../../backend/app/config.py#L13); the `PRICES` table is already there). Global endpoint, from [Google's pricing page](https://cloud.google.com/vertex-ai/generative-ai/pricing?hl=en) on 2026-12-20:
-```python
-# USD per 1M tokens: (input, output). Thinking tokens are billed as output.
-PRICES = {"gemini-3.5-flash": (1.50, 9.00)}
+So after a request, all that's left is one line in the logs. You can't go back later and ask "what did that chat cost?" or "why was that request slow?"
 
+### What step 3 changes, in plain English
+- **3a, label the record with its chat.** The record knows *who* sent the message and *which request* it was, but not *which chat* it belonged to. `handle_message` knows the chat, because the chat is in the URL. So it passes the chat id down to `stream_agent`, and from there into `build_trace`, which writes it onto the record. *Result:* later you can pull up all the requests in one chat together, for example "this person needed 4 tries to get a recipe they liked."
+- **3b, put a price on the record.** The record already counts tokens. At the end of `build_trace`, a small calculator (`cost_usd`) multiplies those tokens by Google's price list and writes the result onto the record. *Result:* each record says "I cost about 4 cents". That's a lower bound, because search costs extra and can't be seen here.
+- **3c, keep the record instead of throwing it away.** Straight after the log line is written, `stream_agent` also saves the whole record to Firestore, under that user. If the save fails, it logs the failure and carries on, so **the user still gets their recipe**: the record is for you, not for them. The record contains what the user typed, so "Request download" has to include it, and "Clear history" / "Delete profile" have to delete it (that part is done). *Result:* every request leaves a full, permanent record that a script can analyse later. This is what monitoring will actually read.
+- **3d, notice when a recipe wasn't quite right.** When the user says "make it spicier", the code already spots the tweak and links the new recipe to the old one. At that same moment it now also writes an event saying "the user asked to change the **old** recipe". The event keeps a copy of the old recipe's features (cuisine, spice and so on), so a future recommender can learn patterns like "people often tweak very spicy dishes." *Result:* the event log gains a signal of dissatisfaction. Before, a tweak left no trace there.
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int, thinking_tokens: int) -> float | None:
-    if model not in PRICES:
-        return None  # unknown is not the same as free
-    price_in, price_out = PRICES[model]
-    return (input_tokens * price_in + (output_tokens + thinking_tokens) * price_out) / 1_000_000
+None of this changes what the user sees: the recipe comes out exactly as before. The difference is what's left behind afterwards.
 ```
-Example: 10,000 tokens in and 3,000 out (including thinking) = $0.015 + $0.027 = **about 4 cents**. Call it at the end of `build_trace`.
+Press Send
+  → handle_message (knows the chat)
+      → stream_agent (runs the AI, is given the chat id)          ← 3a
+          → build_trace: notebook → record, with chat id + cost   ← 3a, 3b
+          → log line (as today)
+          → save the record to Firestore, never blocking          ← 3c
+      → if this was a tweak: log "regenerate" on the old recipe   ← 3d
+      → save and show the new recipe (as today)
 
-**Treat this number as a minimum.** Search runs in a separate sub-agent inside ADK, and ADK throws that sub-agent's token counts away. Search also has its own charge: 5,000 queries a month free, then $14 per 1,000. The billing page is the real total; `cost_usd` is for comparing requests with each other.
-
-**c. Save it.** ✅ `_runs`, `add_run` and `list_runs` are written, on [`EventRepo`](../../backend/app/databases/firebase.py#L202), because runs follow the same rules as events: append-only, and wiped by "Clear history". Left for you: `DataExport` and the call in `stream_agent`.
-- `delete_all` (written): one more `recursive_delete`, for `_runs(uid)`. "Clear history" and "Delete profile" both call it, so both are covered.
-- `DataExport`: add `runs: list[AgentTrace] = []` and fill it in `export_profile`.
-
-Then call it in `stream_agent`'s `finally`, after `record_trace`:
-```python
-            if self.events and error != "disconnected":
-                try:
-                    await self.events.add_run(trace)
-                except Exception:  # monitoring must never break the user's recipe
-                    logger.exception("saving run failed", extra={"fields": {"request_id": request_id}})
+Request download → now includes the records                       ← 3c
+Clear history / Delete profile → already remove them
 ```
-Why skip disconnected runs: once a request is cancelled, every further `await` on the network is cancelled too, so the save can't finish. The log line needs no `await`, so it still gets through. Firestore also limits a document to 1 MiB; a run over that ends up in this `except` and is logged.
 
-**d. The `regenerate` event.** It means "the user asked to change this recipe", the closest thing you have to "not quite right". In `handle_message`, where `parent_recipe_id` is set, fetch that parent with `repo.get_recipe`. If both it and `self.events` exist, log `new_event(uid, "regenerate", parent, request_id=request_id)`. The event is about the **old** recipe; the new one gets its own impression.
+### Where it goes in the code
+The same flow, with the actual function calls:
+```
+handle_message (main.py:117)
+  └─ stream_agent(..., chat_id=chat.id)                 3a: pass the chat id along
+       └─ finally:
+            build_trace(..., chat_id)                   3a: store it on the trace
+              └─ trace.cost_usd = cost_usd(...)         3b: tokens × price
+            record_trace(trace)                         (done: the log line)
+            await self.events.add_run(trace)            3c: → users/{uid}/runs/{request_id}
+  └─ a tweak sets parent_recipe_id (main.py:179)
+       └─ add_event(new_event(uid, "regenerate", parent))   3d: "the old recipe wasn't quite right"
+
+GET /profile/export  → export_profile → events.list_runs(uid)   3c: runs in the download
+DELETE /profile/activity, DELETE /profile → events.delete_all   (done: runs deleted too)
+```
+| Part | What you write | Where |
+|---|---|---|
+| 3a | 2 fields on `AgentTrace`; pass `chat_id` down 2 calls; 2 test fakes | [trace.py:26](../../backend/app/models/trace.py#L26), [main.py:164](../../backend/app/main.py#L164), [main.py:320](../../backend/app/main.py#L320), [main.py:355](../../backend/app/main.py#L355), [test_main.py:140](../../backend/tests/unit/test_main.py#L140), [test_feedback_flow.py:136](../../backend/tests/unit/test_feedback_flow.py#L136) |
+| 3b | the body of `cost_usd`; one line at the end of `build_trace` | [config.py:13](../../backend/app/config.py#L13), [main.py:383](../../backend/app/main.py#L383) |
+| 3c | the save in `stream_agent`; `runs` in the export | [main.py:321](../../backend/app/main.py#L321), [export.py:23](../../backend/app/models/export.py#L23), [profile.py:109-120](../../backend/app/routers/profile.py#L109-L120) |
+| 3d | the `regenerate` event on a tweak | [main.py:178-179](../../backend/app/main.py#L178-L179) |
+
+Already written, nothing to do: [`EventRepo._runs`](../../backend/app/databases/firebase.py#L246), [`add_run`](../../backend/app/databases/firebase.py#L254), [`list_runs`](../../backend/app/databases/firebase.py#L268), runs in [`delete_all`](../../backend/app/databases/firebase.py#L310). The `chat_id` **parameters** on [`stream_agent`](../../backend/app/main.py#L260) and [`build_trace`](../../backend/app/main.py#L337) are there too; they just aren't passed on or used yet.
+
+### a. `chat_id` and `cost_usd` on the trace
+**How it fits:** the chat id is handed down the same path the request already takes: `handle_message` → `stream_agent` → `build_trace` → the record. Both new fields are optional with a default, so records saved before this change still load. The test fakes stand in for `stream_agent`, so they have to accept the new argument too.
+- **Job:** every trace records which chat it belongs to, so runs can be grouped per session later.
+- **Where:**
+  1. [trace.py:26](../../backend/app/models/trace.py#L26), under `error`: add `chat_id: str | None = None` and `cost_usd: float | None = None`. The defaults keep old documents loading.
+  2. [main.py:164-165](../../backend/app/main.py#L164-L165) (`handle_message`): add `chat_id=chat.id` to the `stream_agent(...)` call.
+  3. [main.py:320](../../backend/app/main.py#L320) (`stream_agent`'s `finally`): pass `chat_id=chat_id` to `build_trace`.
+  4. [main.py:355-363](../../backend/app/main.py#L355-L363) (`build_trace`): add `chat_id=chat_id` to the `AgentTrace(...)`.
+  5. Tests: [test_main.py:140](../../backend/tests/unit/test_main.py#L140) and [test_feedback_flow.py:136](../../backend/tests/unit/test_feedback_flow.py#L136). Each `fake_stream` gets `chat_id=None`, because `handle_message` now passes that keyword and a fake without it raises `TypeError`.
+- **Changes data?** No (nothing is saved until 3c).
+- **Done when:** `uv run pytest` is green.
+
+### b. The cost ✅ (Claude, 2026-12-24)
+**How it fits:** `build_trace` already adds up the tokens from every model call. Once it has the totals, it asks `cost_usd` (a plain function in `config.py`, no app imports) what they cost and writes the answer onto the record. The record is then both logged and saved, so the cost ends up in the log line (via `summary()`) and in Firestore.
+- **Job:** turn a run's tokens into US dollars and store the figure on the trace.
+- **Where:**
+  1. [`cost_usd`](../../backend/app/config.py#L13): replace the `raise`. [`PRICES`](../../backend/app/config.py#L10) is already filled in (global endpoint, from [Google's pricing page](https://cloud.google.com/vertex-ai/generative-ai/pricing?hl=en) on 2026-12-20).
+  2. [main.py:383](../../backend/app/main.py#L383), the end of `build_trace`, after the token loop and before `return trace`: `trace.cost_usd = cost_usd(trace.model, trace.input_tokens, trace.output_tokens, trace.thinking_tokens)`. Import it from `backend.app.config`; `DAILY_LIMIT` is already imported from there.
+- **In → out:** `("gemini-3.5-flash", 10_000, 2_000, 1_000)` → `0.042` (0.015 in + 0.027 out and thinking). `("unknown-model", …)` → `None`. Return `None` rather than 0, because "we don't know" must not look like "free".
+- **Not included:** the search fee and the search sub-agent's tokens. ADK throws those counts away, so **the figure is a minimum**. Search has its own charge (5,000 queries a month free, then $14 per 1,000). The billing page is the real total; `cost_usd` is for comparing requests with each other.
+- **Done when:** a quick check like `cost_usd("gemini-3.5-flash", 10_000, 2_000, 1_000)` gives `0.042`.
+
+### c. Save it
+**How it fits:** `stream_agent`'s `finally` block is the one place every run passes through, whether it worked, crashed or was cut off. That's why the log line is written there, and the save goes right next to it. The catch is timing: the `finally` runs *before* the recipe is handed back to `handle_message`. So anything that goes wrong in the save has to be caught right there, or the user loses their recipe. The export and the deletes are the other half: once user text is stored, the user has to be able to download it and to delete it.
+
+Two separate pieces.
+
+**c1. The save itself**, in [`stream_agent`'s `finally`](../../backend/app/main.py#L311-L321), straight after `self.record_trace(trace)` on line 321:
+- **Job:** write the full trace to `users/{uid}/runs/{request_id}` after every run, failed ones included.
+- **Use this:** [`self.events.add_run(trace)`](../../backend/app/databases/firebase.py#L254) does the write. What's left are the three guards around it:
+  ```python
+              if self.events and error != "disconnected":
+                  try:
+                      await self.events.add_run(trace)
+                  except Exception:  # monitoring must never break the user's recipe
+                      logger.exception("saving run failed", extra={"fields": {"request_id": request_id}})
+  ```
+  - `if self.events`: scripts like `try_main.py` and most tests build `Main` without an `EventRepo` ([main.py:104](../../backend/app/main.py#L104)).
+  - `error != "disconnected"`: once the phone has dropped the connection, Python has cancelled this request, and the next `await` on the network gets cancelled too. The save couldn't finish anyway. `record_trace` still works, because logging has no `await`.
+  - `try/except`: this runs **before** the reply is yielded (line 324), so an exception here would lose the user's recipe. Firestore's 1 MiB limit per document is the most likely cause; an oversized run lands in this `except` and is logged.
+- **Changes data?** Yes: one new doc in `users/{uid}/runs/` per message.
+
+**c2. The export**: runs contain the user's own text, so "Request download" has to include them (HANDOFF §9).
+- [export.py:23](../../backend/app/models/export.py#L23): add `runs: list[AgentTrace] = []` under `events` (import from `backend.app.models.trace`).
+- [profile.py:109](../../backend/app/routers/profile.py#L109) (`export_profile`): `run_list = await events.list_runs(uid)`, and `runs=run_list` in the `DataExport(...)` at [line 119](../../backend/app/routers/profile.py#L119).
+- **Not included:** deleting runs. [`delete_all`](../../backend/app/databases/firebase.py#L310) already removes them, and both "Clear history" ([profile.py:136](../../backend/app/routers/profile.py#L136)) and "Delete profile" ([profile.py:155](../../backend/app/routers/profile.py#L155)) call it.
+
+### d. The `regenerate` event
+**How it fits:** after the agent replies, `handle_message` checks whether the `recipe-tweaks` skill ran. If it did, the code (not the LLM) links the new recipe to the previous one in the chat. Step 3d adds one more thing at that moment: fetch the previous recipe and log an event about it. It's the same kind of write as the `impression` a few lines below, only about the old recipe instead of the new one.
+- **Job:** when the user tweaks a recipe ("make it spicier"), log a `regenerate` event against the **old** recipe. It's the closest signal you have to "that one wasn't quite right", and the type already exists ([event.py:26](../../backend/app/models/event.py#L26)) but nothing writes it yet.
+- **Where:** [main.py:178-179](../../backend/app/main.py#L178-L179). That `if` block is the one place that knows a tweak happened: `latest_recipe_id(earlier)` is the parent's id. Add your lines inside it, after `parent_recipe_id` is set.
+- **Use this:** [`self.repo.get_recipe(uid, recipe_id)`](../../backend/app/databases/firebase.py#L129) returns a `StoredRecipe` or `None`. Then pass that recipe to [`new_event(uid, "regenerate", parent, request_id=request_id)`](../../backend/app/events.py#L65) and [`self.events.add_event(...)`](../../backend/app/databases/firebase.py#L227), as the impression at [main.py:189-192](../../backend/app/main.py#L189-L192) does.
+- **Why fetch the parent?** `new_event` needs the whole recipe, not just its id, because it snapshots `item_features` (cuisine, spice and so on) into the event (HANDOFF §5). A model trained on events later learns "users tweak spicy Thai dishes" from that snapshot.
+- **Skip it when:** `latest_recipe_id` gave `None` (no earlier recipe), `get_recipe` gave `None` (e.g. deleted), or `self.events` is `None`.
+- **In → out:** first message gives recipe `r1`. "Make it spicier" gives recipe `r2` with `parent_recipe_id="r1"`, and one event `{type: "regenerate", item_id: "r1"}`. The impression for `r2` is logged separately, a few lines further down.
+- **Changes data?** Yes: one event in `users/{uid}/events`. `user_state` doesn't change (`regenerate` is a no-op in [`RecipeUserState.apply`](../../backend/app/models/recipe.py#L208)).
 
 **Check:** send "quick vegetarian dinner for 2", then "make it spicier".
 - Console: two documents in `users/dev-user/runs`, with the same `chat_id` and a `cost_usd`.

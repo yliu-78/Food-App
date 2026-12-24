@@ -24,6 +24,8 @@ class AgentTrace(BaseModel):
     adk_version: str  # Event's shape changes between ADK versions
     latency_ms: int
     error: str | None = None  # "ErrorType: text" when the run raised, or "disconnected"
+    chat_id: str | None = None
+    cost_usd: float | None = None
 
     # Summary: cheap to query. All safe to log except search_queries (see summary()).
     skills_loaded: list[str] = []  # load_skill calls; also what the routing evals check

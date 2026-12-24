@@ -52,7 +52,7 @@ from backend.app.routers import chats, feedback, me, profile, recipes, vocab
 from backend.app.databases.firebase import ChatRepo, EventRepo, ProfileRepo, UsageRepo
 from backend.app.events import new_event
 from backend.app.errors import install_error_handlers
-from backend.app.config import DAILY_LIMIT
+from backend.app.config import DAILY_LIMIT, cost_usd
 from backend.app.chat_history import latest_recipe_id, render_history
 from backend.app.logging_setup import setup_logging
 
@@ -162,7 +162,7 @@ class Main:
             profile = await self.load_profile_context(uid)
             # TODO Slice 4, step 6b: pass `history=history` to stream_agent.
             async for item in self.stream_agent(uid=uid, text=prompt, profile=profile,
-                                                request_id=request_id, chat_history=history):
+                                                request_id=request_id, chat_history=history, chat_id=chat.id):
                 if isinstance(item, dict):  # the last item: the finished result
                     reply, trace = item["reply"], item["trace"]
                 else:  # progress: pass it straight on to the browser
@@ -317,9 +317,14 @@ class Main:
             await self.sessions.delete_session(
                 app_name=APP_NAME, user_id=uid, session_id=request_id
             )
-            trace = self.build_trace(session, uid, request_id, latency_ms, error)
+            trace = self.build_trace(session, uid, request_id, latency_ms, error, chat_id)
             self.record_trace(trace)
-
+            if self.events and error != "disconnected":
+                try:
+                    await self.events.add_run(trace=trace)
+                except Exception as e:
+                    logger.exception("saving run failed", extra={"fields": {"request_id": request_id}})
+            
         reply = session.state.get("reply")  # written by output_key="reply"
         yield {
             "reply": AgentReply.model_validate(reply) if reply else None,
@@ -360,6 +365,7 @@ class Main:
             adk_version=google.adk.__version__,
             latency_ms=latency_ms,
             error=error,
+            chat_id=chat_id
         )
         if session is None:  # e.g. create_session itself failed
             return trace
@@ -380,6 +386,8 @@ class Main:
                 trace.output_tokens += usage.candidates_token_count or 0
                 trace.thinking_tokens += usage.thoughts_token_count or 0
 
+        trace.cost_usd = cost_usd(
+            trace.model, trace.input_tokens, trace.output_tokens, trace.thinking_tokens)
         trace.final_state = dict(session.state)
         trace.events = [e.model_dump_json(exclude_none=True) for e in session.events]
         return trace
