@@ -7,6 +7,8 @@ description: How to explain code in this project. Use whenever explaining or wal
 
 The user is a backend/AI engineer new to frontend and web. Full traces, rule tables and docstrings alone don't land ("very convoluted"). What works: start from what triggers the code, show the chain of functions, then go deeper one layer at a time. CLAUDE.md's "How to work with me" still applies (analogies, how to check it yourself).
 
+To explain a **change** (a guide step, a plan, a diff) rather than existing code, use the `explain-in-plain-english` skill: story of today → what changes → flow → code.
+
 Go through the layers in order, one piece at a time. Don't dump every detail at once; stop after the overview if it is long, and let the user ask for the next layer.
 
 ## 1. Overview (always first)

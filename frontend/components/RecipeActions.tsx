@@ -9,7 +9,7 @@
 
 import { useState } from "react";
 
-import { sendFeedback, setSaved, type RecipeUserState } from "@/lib/api";
+import { errorText, sendFeedback, setSaved, type RecipeUserState } from "@/lib/api";
 
 type Props = { recipeId: string; initialState: RecipeUserState };
 
@@ -28,7 +28,7 @@ export default function RecipeActions({ recipeId, initialState }: Props) {
     try {
       setState(await request());
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

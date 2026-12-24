@@ -5,14 +5,16 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import app
 
-# Every endpoint in the contract: (method, path). 17 in total.
+# Every endpoint in the contract: (method, path). 19 in total.
 CONTRACT = [
-    ("get", "/healthz"),
+    ("get", "/health"),
     ("get", "/me"),
     ("put", "/profile"),
     ("get", "/profile/export"),
     ("delete", "/profile/activity"),
     ("delete", "/profile"),
+    ("get", "/profile/memories"),
+    ("delete", "/profile/memories/{memory_id}"),
     ("get", "/vocab"),
     ("post", "/chats"),
     ("get", "/chats"),
@@ -54,17 +56,7 @@ def test_send_message_documents_the_event_stream():
 client = TestClient(app)
 
 
-def test_healthz():
-    r = client.get("/healthz")
+def test_health():
+    r = client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
-
-
-def test_stub_returns_501():
-    assert client.get("/me").status_code == 501
-
-
-def test_stub_stream_returns_501():
-    """No body sent: the stub dependency runs before body validation, so this
-    test doesn't depend on SendMessageRequest's fields."""
-    assert client.post("/chats/c1/messages").status_code == 501

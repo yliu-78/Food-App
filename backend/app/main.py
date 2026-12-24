@@ -177,6 +177,13 @@ class Main:
             # A tweak is a new version of the latest recipe. Code decides the link, not the LLM.
             if isinstance(content, RecipeContent) and "recipe-tweaks" in trace.skills_loaded:
                 content.recipe.parent_recipe_id = latest_recipe_id(earlier)
+                # Step 3d: log `regenerate` on the OLD recipe, a hint it wasn't quite right.
+                # The whole recipe is fetched because new_event snapshots its features.
+                parent_id = content.recipe.parent_recipe_id
+                parent = await self.repo.get_recipe(uid, parent_id) if parent_id else None
+                if parent and self.events:
+                    await self.events.add_event(new_event(
+                        uid, "regenerate", parent, request_id=trace.request_id))
             # TODO part D (safety): if it's a RecipeContent, run the allergen check here.
 
             # 4. Save it, then send it.

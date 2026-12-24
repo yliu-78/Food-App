@@ -23,6 +23,7 @@ import {
   type SpiceLevel,
   type UserProfile,
   type Vocab,
+  errorText,
 } from "@/lib/api";
 import { getFirebaseAuth } from "@/lib/firebase";
 
@@ -118,11 +119,11 @@ export default function Onboarding() {
           }
           setVocab(v); // set last: the form appears once everything is in place
         } catch (e) {
-          setError(String(e));
+          setError(errorText(e));
         }
       });
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }, [router]);
 
@@ -174,7 +175,7 @@ export default function Onboarding() {
       await putProfile(body);
       router.replace("/"); // replace, not push: "Back" shouldn't return to the form
     } catch (e) {
-      setError(String(e)); // e.g. "422: {...}" names the field the backend rejected
+      setError(errorText(e)); // e.g. a 422 ("validation_error") when the backend rejected a field
       setSaving(false);
     }
   }

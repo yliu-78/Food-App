@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 
 import NavBar from "@/components/NavBar";
 import RecipeCard from "@/components/RecipeCard";
-import { getRecipe, type StoredRecipe } from "@/lib/api";
+import { errorText, getRecipe, type StoredRecipe } from "@/lib/api";
 import { useSignedIn } from "@/lib/useSignedIn";
 
 export default function RecipeView() {
@@ -22,7 +22,7 @@ export default function RecipeView() {
     if (!user) return;
     getRecipe(id)
       .then(setStored)
-      .catch((e) => setError(String(e))); // e.g. "404: not_found" for a wrong or someone else's id
+      .catch((e) => setError(errorText(e))); // e.g. not_found for a wrong or someone else's id
   }, [user, id]);
 
   if (authError) return <main className="p-6 text-red-600">{authError}</main>;

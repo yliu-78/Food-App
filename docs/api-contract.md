@@ -6,7 +6,7 @@ Screens referenced below are in [`frontend-design/Food App Mockups-png/`](../fro
 
 ## Conventions
 
-- **Auth.** Every endpoint except `GET /healthz` needs `Authorization: Bearer <Firebase ID token>`. The backend verifies the token and takes `uid` from it. The client never sends a uid, and never sends the profile with a request.
+- **Auth.** Every endpoint except `GET /health` needs `Authorization: Bearer <Firebase ID token>`. The backend verifies the token and takes `uid` from it. The client never sends a uid, and never sends the profile with a request.
 - **JSON.** Field names are `snake_case`, the same as in Python. Timestamps are ISO 8601 in UTC, and the frontend formats them for display ("Today", "12 Nov").
 - **Errors.** Every non-2xx response has an `ErrorResponse { code, message, retry_after_seconds? }` body. Codes:
 

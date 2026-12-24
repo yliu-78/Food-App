@@ -137,7 +137,7 @@ def test_failed_save_reaches_the_user_as_an_error_event():
 
     main = Main(repo=BrokenRepo())
 
-    async def fake_stream(uid, text, profile, request_id=None, chat_history=""):
+    async def fake_stream(uid, text, profile, request_id=None, chat_history="", chat_id=None):
         reply = AgentReply(content=TextContent(text="hi"))
         yield {"reply": reply, "session": None, "trace": main.build_trace(None, uid, "r", 1, None)}
 

@@ -9,12 +9,12 @@ Spec: HANDOFF §9 (limits, logs), §10a (monitoring minimum). Behaviour: [api-co
 ### Your to-do list
 | Step | File → what you write | Done when |
 |---|---|---|
-| **0** Green baseline | `tests/test_api.py`: 4 stale tests | `uv run pytest` is all green |
+| **0** Green baseline ✅ | `tests/test_api.py`: 4 stale tests | `uv run pytest` is all green |
 | **1** JSON logs | new `logging_setup.py`; `main.py`; `trace.py` `summary()`; `agent.py` (1 line) | one `agent_run` line per message, with no user text in it |
 | **2** Daily limit ✅ (code; real-server check pending) | new `config.py`; `UsageRepo` in `firebase.py`; `deps.py`; `errors.py` handlers; `chats.py`, `me.py`, `profile.py` | with the limit set to 2, the third message gets a 429 |
 | **3** Runs + cost | `trace.py`, `config.py`, `EventRepo`, `main.py`, `export.py` | `users/{uid}/runs/{id}` appears, with `cost_usd` |
 | **4** Deploy backend | nothing new | the checks in §4 pass in production |
-| **5** Frontend | nothing: Claude writes it | the browser and phone checks in §5 |
+| **5** Frontend ✅ code | nothing: Claude writes it | the browser and phone checks in §5 |
 | **6** Alerts | Google Cloud console | a test alert email arrives |
 | **7** Pilot gate | a checklist, not code | every box ticked |
 
@@ -362,7 +362,7 @@ Two separate pieces.
 - [profile.py:109](../../backend/app/routers/profile.py#L109) (`export_profile`): `run_list = await events.list_runs(uid)`, and `runs=run_list` in the `DataExport(...)` at [line 119](../../backend/app/routers/profile.py#L119).
 - **Not included:** deleting runs. [`delete_all`](../../backend/app/databases/firebase.py#L310) already removes them, and both "Clear history" ([profile.py:136](../../backend/app/routers/profile.py#L136)) and "Delete profile" ([profile.py:155](../../backend/app/routers/profile.py#L155)) call it.
 
-### d. The `regenerate` event
+### d. The `regenerate` event ✅ (Claude, 2026-12-24)
 **How it fits:** after the agent replies, `handle_message` checks whether the `recipe-tweaks` skill ran. If it did, the code (not the LLM) links the new recipe to the previous one in the chat. Step 3d adds one more thing at that moment: fetch the previous recipe and log an event about it. It's the same kind of write as the `impression` a few lines below, only about the old recipe instead of the new one.
 - **Job:** when the user tweaks a recipe ("make it spicier"), log a `regenerate` event against the **old** recipe. It's the closest signal you have to "that one wasn't quite right", and the type already exists ([event.py:26](../../backend/app/models/event.py#L26)) but nothing writes it yet.
 - **Where:** [main.py:178-179](../../backend/app/main.py#L178-L179). That `if` block is the one place that knows a tweak happened: `latest_recipe_id(earlier)` is the parent's id. Add your lines inside it, after `parent_recipe_id` is set.
@@ -391,7 +391,9 @@ Same command as [step2c-deploy.md, B2](step2c-deploy.md). Don't set `DAILY_LIMIT
   ```
   Open the entry: `latency_ms`, `cost_usd` and `chat_id` are separate fields. You can filter on them, e.g. `jsonPayload.latency_ms>60000`.
 
-## 5. Frontend (Claude)
+## 5. Frontend (Claude) ✅ code (2026-12-24)
+Written; explainer and checks in [learning/pilot-polish.md](../learning/pilot-polish.md). `pnpm build` passes; manifest, icons, meta tags and the 404 page checked on a local production build. Browser (signed-in) and phone checks still to do.
+
 - **Counter:** "Recipes left today 27 / 30" in the nav bar, from `GET /me`, updated by each `done` event.
 - **429:** a friendly message with the reset time, and Send disabled at 0. `lib/api.ts` reads the `ErrorResponse` body instead of showing raw JSON.
 - **1000-character limit** on the message box (see the gap in step 2).

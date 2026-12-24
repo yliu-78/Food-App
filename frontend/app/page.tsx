@@ -14,7 +14,18 @@ import { useEffect, useState } from "react";
 import Markdown from "@/components/Markdown";
 import NavBar from "@/components/NavBar";
 import RecipeCard from "@/components/RecipeCard";
-import { clearChat, createChat, getMe, sendMessage, type ChatMessage, type Stage, type StreamEvent } from "@/lib/api";
+import {
+  ApiError,
+  clearChat,
+  createChat,
+  errorText,
+  getMe,
+  MAX_MESSAGE_LENGTH,
+  sendMessage,
+  type ChatMessage,
+  type Stage,
+  type StreamEvent,
+} from "@/lib/api";
 import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
 
 const STAGE_LABELS: Record<Stage, string> = {
@@ -61,6 +72,10 @@ export default function Home() {
   const [thoughts, setThoughts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Daily limit (Slice 5): messages left today, and when the count resets (ISO
+  // string). Set from GET /me, then lowered by each reply's `done` event.
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [resetsAt, setResetsAt] = useState<string | null>(null);
 
   // useEffect: run code AFTER the component first appears (empty [] = only once).
   // Here: subscribe to sign-in changes. Firebase remembers the user across page
@@ -83,12 +98,14 @@ export default function Home() {
           .then((me) => {
             if (me.profile === null) router.replace("/onboarding");
             else setHasProfile(true);
+            setRemaining(Math.max(me.usage.limit - me.usage.used, 0));
+            setResetsAt(me.usage.resets_at);
           })
-          .catch((e) => setError(String(e)));
+          .catch((e) => setError(errorText(e)));
       });
     } catch (e) {
       // e.g. .env.local missing: show the message instead of crashing the page
-      setError(String(e));
+      setError(errorText(e));
       setAuthReady(true);
     }
   }, [router]);
@@ -113,7 +130,7 @@ export default function Home() {
       setMessages([]);
       setThoughts({});
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -139,7 +156,8 @@ export default function Home() {
         setMessages((prev) => [...prev, message]);
         if (message.role === "user") setText("");
         else setThoughts((prev) => ({ ...prev, [message.id]: thought }));
-      } else if (event.type === "error") setError(event.message);
+      } else if (event.type === "done") setRemaining(event.usage_remaining);
+      else if (event.type === "error") setError(event.message);
     }
 
     try {
@@ -151,13 +169,17 @@ export default function Home() {
       }
       await sendMessage(id, text, handleEvent);
     } catch (e) {
-      setError(String(e));
+      // 429: the limit was reached (e.g. in another tab). The message says when it resets.
+      if (e instanceof ApiError && e.status === 429) setRemaining(0);
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
 
   // ---- What to show. Re-evaluated on every state change. ----
+
+  const limitReached = remaining === 0;
 
   if (!authReady) return <main className="p-6">Loading…</main>;
 
@@ -167,7 +189,7 @@ export default function Home() {
         <h1 className="text-2xl font-bold">Food App</h1>
         <button
           className="rounded bg-black px-4 py-2 text-white"
-          onClick={() => signInWithPopup(getFirebaseAuth(), googleProvider).catch((e) => setError(String(e)))}
+          onClick={() => signInWithPopup(getFirebaseAuth(), googleProvider).catch((e) => setError(errorText(e)))}
         >
           Sign in with Google
         </button>
@@ -186,7 +208,7 @@ export default function Home() {
   return (
     <main className="mx-auto max-w-2xl p-6 space-y-4">
       {/* Chat / Saved / Profile links + Sign out (components/NavBar.tsx). */}
-      <NavBar disabled={busy} />
+      <NavBar disabled={busy} remaining={remaining} />
 
       {messages.map((message) => {
         const content = message.content;
@@ -227,17 +249,33 @@ export default function Home() {
       {busy && <Thinking open label={stage ? STAGE_LABELS[stage] : "Thinking…"} text={thinking} />}
       {error && <pre className="whitespace-pre-wrap text-red-600">{error}</pre>}
 
+      {/* At 0 left: say so here, before they type, instead of waiting for a 429. */}
+      {limitReached && !error && (
+        <p className="text-red-600">
+          You&apos;ve used all of today&apos;s recipes.
+          {resetsAt && ` More from ${new Date(resetsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`}
+        </p>
+      )}
+
+      {/* maxLength stops typing (and pasting) at the backend's limit, so the request
+          can't fail with a 422 that would still use up one of today's messages. */}
       <textarea
         className="w-full rounded border p-2"
         rows={3}
         placeholder="What do you want to cook?"
+        maxLength={MAX_MESSAGE_LENGTH}
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
+      {text.length > MAX_MESSAGE_LENGTH - 100 && (
+        <p className="text-right text-xs text-neutral-500">
+          {text.length} / {MAX_MESSAGE_LENGTH}
+        </p>
+      )}
       <div className="flex gap-2">
         <button
           className="rounded bg-black px-4 py-2 text-white disabled:opacity-50"
-          disabled={busy || text.trim() === ""}
+          disabled={busy || limitReached || text.trim() === ""}
           onClick={handleSend}
         >
           {busy ? "Working…" : "Send"}

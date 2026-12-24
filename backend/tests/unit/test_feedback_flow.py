@@ -133,7 +133,7 @@ def test_generated_recipe_logs_an_impression():
     repo, events = FakeChatRepo(), FakeEventRepo()
     main = Main(repo=repo, events=events)
 
-    async def fake_stream(uid, text, profile, request_id=None, chat_history=""):
+    async def fake_stream(uid, text, profile, request_id=None, chat_history="", chat_id=None):
         reply = AgentReply(content=RecipeReply(message="Here you go", recipe=make_recipe().recipe))
         yield {"reply": reply, "session": None, "trace": main.build_trace(None, uid, "req-9", 1, None)}
 

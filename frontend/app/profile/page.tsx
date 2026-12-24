@@ -25,6 +25,7 @@ import {
   listMemories,
   type MemoryEntry,
   type UserProfile,
+  errorText,
 } from "@/lib/api";
 import { getFirebaseAuth } from "@/lib/firebase";
 import { useSignedIn } from "@/lib/useSignedIn";
@@ -57,7 +58,7 @@ export default function ProfilePage() {
         setProfile(me.profile);
         setMemories(notes);
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
   }, [user, router]);
 
   // One wrapper for every button: mark busy, run, show any error, unmark.
@@ -68,7 +69,7 @@ export default function ProfilePage() {
     try {
       await action();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }

@@ -142,11 +142,74 @@ async function authHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${token}` };
 }
 
-// Turn a non-2xx response into an Error carrying the status and body, so the page
-// can show e.g. "401: {"detail":"unauthenticated"}". (fetch does NOT throw on
-// 4xx/5xx, unlike httpx's raise_for_status(); you have to check res.ok yourself.)
+// The body of every non-2xx response (ErrorResponse in backend/app/models/common.py,
+// produced by backend/app/errors.py). `code` is stable; `message` may be technical.
+export type ErrorResponse = { code: string; message: string; retry_after_seconds: number | null };
+
+// The longest message the backend accepts (SendMessageRequest.text). The message
+// box stops at this length, so the user never sends a request that is bound to fail.
+export const MAX_MESSAGE_LENGTH = 1000;
+
+// A failed request, with the parts a page needs to react: `status` (e.g. 429),
+// `code` (e.g. "rate_limited") and, for the daily limit, when it resets.
+// `message` is always text a user can read. Python analogy: a custom exception
+// class carrying extra attributes, like httpx.HTTPStatusError carries .response.
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public retryAfterSeconds: number | null = null,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+// "14:00": the local time `seconds` from now, in the user's own time zone.
+function timeIn(seconds: number): string {
+  return new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// The text shown for each `code`. Picked here, not taken from the server, so the
+// wording is the frontend's to choose (the server's `message` is for logs/debugging).
+function friendlyMessage(status: number, body: Partial<ErrorResponse>): string {
+  switch (body.code) {
+    case "rate_limited":
+      return body.retry_after_seconds != null
+        ? `You've used all of today's recipes. More from ${timeIn(body.retry_after_seconds)}.`
+        : "You've used all of today's recipes. More tomorrow.";
+    case "unauthenticated":
+      return "Your sign-in has expired. Please sign out and sign in again.";
+    case "not_found":
+      return "That item doesn't exist (any more).";
+    case "validation_error":
+      return `That request wasn't valid. Messages can be up to ${MAX_MESSAGE_LENGTH} characters.`;
+    default:
+      return `Something went wrong (${status}). Please try again.`;
+  }
+}
+
+// Turn a non-2xx response into an ApiError. (fetch does NOT throw on 4xx/5xx,
+// unlike httpx's raise_for_status(); you have to check res.ok yourself.)
+// The body is read as ErrorResponse; if it isn't JSON (e.g. a proxy's HTML error
+// page), `code` falls back to "error" and the message is the generic one.
 async function failIfNotOk(res: Response): Promise<void> {
-  if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+  if (res.ok) return;
+  let body: Partial<ErrorResponse> = {};
+  try {
+    body = await res.json();
+  } catch {
+    // not JSON: keep the empty body
+  }
+  throw new ApiError(res.status, body.code ?? "error", friendlyMessage(res.status, body), body.retry_after_seconds ?? null);
+}
+
+// What a page shows for any caught error: the friendly text for an ApiError,
+// otherwise the error's own message (e.g. "Failed to fetch" when offline).
+export function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  return String(e);
 }
 
 // A GET with the auth header that returns parsed JSON. `<T>` is a type parameter

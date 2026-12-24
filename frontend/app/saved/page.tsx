@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 
 import Chip from "@/components/Chip";
 import NavBar from "@/components/NavBar";
-import { listSavedRecipes, type RecipeSummary } from "@/lib/api";
+import { errorText, listSavedRecipes, type RecipeSummary } from "@/lib/api";
 import { useSignedIn } from "@/lib/useSignedIn";
 
 // Each filter is a name + a test on one card. Python analogy: a dict of lambdas.
@@ -35,7 +35,7 @@ export default function SavedPage() {
     if (!user) return;
     listSavedRecipes()
       .then(setRecipes)
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
   }, [user]);
 
   if (authError) return <main className="p-6 text-red-600">{authError}</main>;
