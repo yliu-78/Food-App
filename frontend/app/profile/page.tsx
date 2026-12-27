@@ -117,7 +117,7 @@ export default function ProfilePage() {
       <section className="space-y-2">
         <h2 className="font-semibold">You</h2>
         <p className="text-sm">
-          {profile?.display_name ?? "No name set"} · {user.email}
+          {profile?.display_name ?? "No name set"} · {user.email ?? user.phoneNumber}
         </p>
         {profile?.about_me && (
           <p className="whitespace-pre-wrap text-sm text-neutral-600">About me: {profile.about_me}</p>

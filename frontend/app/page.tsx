@@ -3,17 +3,18 @@
 // that line, Next.js would treat it as a Server Component: rendered once to HTML on
 // the server, with no interactivity.
 //
-// The chat page: sign in with Google, send a message, watch the agent think, then
+// The chat page: sign in (Google or email, components/SignIn.tsx), send a message, watch the agent think, then
 // read the reply as a text bubble or a recipe card. Deliberately plain.
 // Walkthrough: docs/learning/frontend-skeleton.md
 
-import { onAuthStateChanged, signInWithPopup, type User } from "firebase/auth";
+import { onAuthStateChanged, type User } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import Markdown from "@/components/Markdown";
 import NavBar from "@/components/NavBar";
 import RecipeCard from "@/components/RecipeCard";
+import SignIn from "@/components/SignIn";
 import {
   ApiError,
   clearChat,
@@ -26,7 +27,7 @@ import {
   type Stage,
   type StreamEvent,
 } from "@/lib/api";
-import { getFirebaseAuth, googleProvider } from "@/lib/firebase";
+import { getFirebaseAuth } from "@/lib/firebase";
 
 const STAGE_LABELS: Record<Stage, string> = {
   researching: "Searching the web…",
@@ -183,20 +184,8 @@ export default function Home() {
 
   if (!authReady) return <main className="p-6">Loading…</main>;
 
-  if (user === null) {
-    return (
-      <main className="p-6 space-y-4">
-        <h1 className="text-2xl font-bold">Food App</h1>
-        <button
-          className="rounded bg-black px-4 py-2 text-white"
-          onClick={() => signInWithPopup(getFirebaseAuth(), googleProvider).catch((e) => setError(errorText(e)))}
-        >
-          Sign in with Google
-        </button>
-        {error && <pre className="whitespace-pre-wrap text-red-600">{error}</pre>}
-      </main>
-    );
-  }
+  // Signed out: the sign-in screen. `error` carries e.g. a missing .env.local message.
+  if (user === null) return <SignIn initialError={error} />;
 
   // Signed in, but GET /me hasn't answered yet (or failed: show why).
   if (!hasProfile) {

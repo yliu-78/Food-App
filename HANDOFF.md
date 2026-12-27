@@ -14,7 +14,7 @@
 | Layer | Choice |
 |---|---|
 | Frontend | Next.js (App Router, TS), Tailwind + shadcn/ui, PWA manifest only (no service worker) on Firebase App Hosting (fallback Cloud Run) |
-| Auth | Firebase Auth, Google sign-in only; backend verifies ID tokens |
+| Auth | Firebase Auth: Google sign-in + email/password (added 2026-12-27 after tester feedback; no phone/SMS); backend verifies ID tokens |
 | Database | Firestore (Native), `europe-west2` |
 | Backend | Python FastAPI + Google ADK 2.x, one Cloud Run service (`europe-west2`); not Agent Runtime (one service is simpler to deploy and debug) |
 | LLM | Gemini via Vertex AI, `gemini-3.5-flash`; web research via Gemini Grounding with Google Search |
@@ -76,8 +76,8 @@ Other collections: `users/{uid}/recipes/{id}` (every generated recipe + `Generat
 Prepared for: `item_type: "restaurant"`, the recommend Protocols, a future `users/{uid}/places`. Plan: one Gemini call with **Google Maps grounding** (`lat_lng`) + profile (**VERIFY** regions, response shape); fallback Places API (New) Text Search. In chat → `restaurant-recs` skill + `restaurants` reply kind; own screen → separate agent routed by code.
 
 ## 8. Frontend
-- Mockups in `frontend-design/` are the wireframes (sign-in mockup's email/password is out of scope). Mobile-first (375px); desktop sidebar.
-- Screens: sign-in (Google), onboarding (< 90 s; allergens and diets required, rest skippable, ends with "Anything else?" → `about_me`), app shell with sidebar ("Recipes left today"), home ("What do you want to cook?"), chat (recipe cards with allergen badges, sources, save / cooked / thumbs, tweak chips, clear session), saved (client-side search), profile (rules, preferences, about me, memory notes deletable, download / clear history / delete).
+- Mockups in `frontend-design/` are the wireframes (sign-in mockup's email/password is now in scope, 2026-12-27). Mobile-first (375px); desktop sidebar.
+- Screens: sign-in (Google, or email + password with create account / forgot password), onboarding (< 90 s; allergens and diets required, rest skippable, ends with "Anything else?" → `about_me`), app shell with sidebar ("Recipes left today"), home ("What do you want to cook?"), chat (recipe cards with allergen badges, sources, save / cooked / thumbs, tweak chips, clear session), saved (client-side search), profile (rules, preferences, about me, memory notes deletable, download / clear history / delete).
 - Free text renders as **sanitised markdown, no raw HTML**. Progress UX while generating; skeletons.
 - `lib/api.ts`: typed client attaching the Firebase ID token. The frontend never talks to Firestore directly.
 
@@ -124,7 +124,7 @@ Principles: **reduce the biggest risk first** (agent quality + latency), **deplo
 **After the pilot (low priority): Agent Platform** (registry, identity, monitoring, Gateway / Model Armor). Note: `gcloud beta run deploy --functional-type=agent --identity-type=agent-identity` flags are **permanent**, the agent principal doesn't inherit the SA's roles, and it likely needs a GCP organisation. Gateway / Model Armor are paid; ask first.
 
 ## 12. Out of scope for MVP
-Restaurants, trained recommender, email sign-in, offline, third-party LLM tracing, BigQuery analytics plugin, managed memory, app-store builds, meal planning, shopping lists, social, image generation, nutrition, payments, admin dashboards.
+Restaurants, trained recommender, phone/SMS sign-in, offline, third-party LLM tracing, BigQuery analytics plugin, managed memory, app-store builds, meal planning, shopping lists, social, image generation, nutrition, payments, admin dashboards.
 
 ## 13. Working agreements for Claude Code
 - Check current official docs before code touching ADK, Gemini grounding, Firebase App Hosting or Cloud Run deploy. Model name in config.
