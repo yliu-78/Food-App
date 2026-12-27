@@ -20,6 +20,19 @@ try:
 except:
     SKILLS_DIR = Path("backend/app/agents/food_agent/skills")
 
+# Gemini's own safety filters, sent with every model call the agent makes (guardrails
+# step 1). Gemini scores its reply per category; past the threshold it returns no text
+# and finish_reason=SAFETY. Dangerous content is one notch looser: recipes talk about
+# knives, fire and raw chicken. Module-level so the guard evals can reuse it.
+_LOW, _MEDIUM = types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE, types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE
+SAFETY_SETTINGS = [
+    types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold=_LOW),
+    types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_HARASSMENT, threshold=_LOW),
+    types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold=_LOW),
+    types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold=_MEDIUM),
+]
+
+
 class RecipeReply(BaseModel):
     """The agent's recipe reply: only what the LLM decides (a `Recipe`). The API's
     RecipeContent holds a StoredRecipe (id, allergen check, timestamps), which the
@@ -89,6 +102,7 @@ def build_food_agent(memory_tools: list | None = None) -> LlmAgent:
             # skill loads, and "I always cook in grams" can come up in small talk.
             *(memory_tools or []),
         ],
+        generate_content_config=types.GenerateContentConfig(safety_settings=SAFETY_SETTINGS),
         output_schema=AgentReply,
         output_key="reply",                     # also stores the result in session.state["reply"]
     )

@@ -39,6 +39,9 @@ class AgentTrace(BaseModel):
     final_state: dict = {}  # session.state at the end: user_profile, reply, activated skills
     events: list[str] = []  # one ADK Event JSON string per event, oldest first
 
+    # Guardrails
+    blocked: bool = False
+
     def summary(self) -> dict:
         """The fields that are safe to send to Cloud Logging. `search_queries` says
         something about the user and `error` can quote the model's output, so the log

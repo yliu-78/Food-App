@@ -68,6 +68,7 @@ logger = logging.getLogger("food_app.agent")
 APP_NAME = "food_app"
 DEV_PROFILE = "Allergies: peanuts. Diet: vegetarian. Skill: beginner. Household: 2."  # used only when Main has no ProfileRepo
 PIPELINE_VERSION = "food_agent_v0"
+BLOCKED_REPLY = "Sorry, I can't help with that one. Ask me about food or something to cook!"
 
 def progress_events(event: Event) -> list[StreamEvent]:
     """One ADK event -> what the user should see of it while they wait.
@@ -168,6 +169,22 @@ class Main:
                 else:  # progress: pass it straight on to the browser
                     yield item
             if reply is None:
+                if trace.blocked:
+                    # Gemini's safety filter stopped the reply (guardrails step 1c). Expected
+                    # behaviour, not a bug: WARNING, so the ERROR alert doesn't fire. Saved like
+                    # any reply, so it's still there when the chat is reloaded.
+                    logger.warning("reply blocked by safety filter", extra={"fields": log_fields})
+                    content = TextContent(text=BLOCKED_REPLY)
+                    assistant_msg = await self.repo.add_message(uid, chat.id, "assistant", content)
+                    await self.repo.touch_chat(
+                        uid, chat.id,
+                        title=body.text[:60] if chat.title == "New session" else None,
+                        new_recipe=False,
+                    )
+                    yield MessageEvent(message=assistant_msg)
+                    yield DoneEvent(latency_ms=int((time.monotonic() - started) * 1000),
+                                    usage_remaining=usage_remaining)
+                    return
                 logger.error("no reply produced", extra={"fields": log_fields})
                 yield ErrorEvent(code="generation_failed", message="No reply was produced.")
                 return
@@ -392,6 +409,8 @@ class Main:
                 trace.input_tokens += usage.prompt_token_count or 0
                 trace.output_tokens += usage.candidates_token_count or 0
                 trace.thinking_tokens += usage.thoughts_token_count or 0
+            if was_blocked(event):  # any blocked event marks the run; later ones don't undo it
+                trace.blocked = True
 
         trace.cost_usd = cost_usd(
             trace.model, trace.input_tokens, trace.output_tokens, trace.thinking_tokens)
@@ -408,6 +427,15 @@ class Main:
 
     async def close(self) -> None:
         await self.food_agent_runner.close()
+
+
+def was_blocked(event: Event, block_reasons=None) -> bool:
+    """True if Gemini's safety filters stopped this response. finish_reason is an
+    enum (its .name is the string); error_code is already a string."""
+    if block_reasons==None:
+        block_reasons = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "JAILBREAK", "MODEL_ARMOR"}
+    reason = event.finish_reason.name if event.finish_reason else None
+    return reason in block_reasons or event.error_code in block_reasons
 
 
 @asynccontextmanager

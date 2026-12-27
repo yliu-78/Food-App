@@ -1,6 +1,6 @@
 # Monitoring plan: telemetry, evals, chat judging
 
-> **Status: plan, not yet a step-by-step guide.** The three layers, the tooling rule and the groundwork are decided. *What exactly to measure* is still open (see "Open questions"). Once that's settled, this file gets the usual numbered steps + checklist. Spec: [HANDOFF §10 and §10a](../../HANDOFF.md).
+> **Status: plan. The step-by-step guide is [monitoring.md](monitoring.md)** (metrics table, steps, checklist). This file keeps the background: the three layers, stores, privacy and GCP options. Spec: [HANDOFF §10 and §10a](../../HANDOFF.md).
 
 ## Summary
 We want to know two things, before and during the pilot: **is it working for users** (success) and **what does it cost**. Three layers answer that, each with a different question, timing and data source:
@@ -65,12 +65,12 @@ Already required by HANDOFF §10 (never cut). Same prompt + profile set every ti
 | Vertex AI Gen AI evaluation service | Ready-made judge metrics for Layers 2 and 3 | Billed per model call; ask first |
 | Agent Platform monitoring | Agent-level monitoring | After the pilot (HANDOFF §11) |
 
-## Open questions
-1. Which success metrics matter most (and what would count as "good" for the pilot)?
-2. Which cost views: per recipe, per session, per user per day?
-3. Layer 3 label set and how often the batch runs.
-4. Build our own judge vs the Vertex evaluation service.
-5. How much of this is pre-pilot vs during the pilot (minimum agreed: cost + success).
+## Decided (2026-12-27; details in [monitoring.md](monitoring.md))
+1. **Success metrics:** failures first (outcome per message incl. disconnects), allergen outcome, feedback per impression, recipe vs text, tool use, grounding health, variety, usage. With ~10 pilots: counts, not percentages.
+2. **Cost views:** per message (by reply kind), per chat, per user per day, per saved recipe.
+3. **Layer 3:** hand-label ~30 pilot chats first; the LLM judge comes after the pilot and is checked against those labels.
+4. **Judge:** own code vs Vertex evaluation service is still open (ask before paid). "Bias" needs a definition; its deterministic half is cuisine variety.
+5. **Pre-pilot:** `reply_kind`, `message_handled` log line, evals (checks + runner + JSONL). During the pilot: weekly report, hand labels.
 
 ## Checklist (groundwork only, for now)
 - [ ] `chat_id` on `AgentTrace`; save traces to `users/{uid}/runs/`

@@ -11,7 +11,7 @@ from google.genai import types
 from pydantic import ValidationError
 
 from backend.app.agents.food_agent.agent import AgentReply
-from backend.app.main import Main, progress_events
+from backend.app.main import BLOCKED_REPLY, Main, progress_events
 from backend.app.models import Chat, ChatMessage, SendMessageRequest, TextContent
 
 
@@ -148,3 +148,49 @@ def test_failed_save_reaches_the_user_as_an_error_event():
         return [e.type async for e in main.handle_message("u1", chat, SendMessageRequest(text="hi"))]
 
     assert asyncio.run(collect()) == ["message", "error"]
+
+
+def test_build_trace_marks_a_blocked_run():
+    """Guardrails step 1b: one blocked event marks the whole run, even if a normal
+    event follows it."""
+    session = fake_session()
+    blocked = Event(author="food_agent", finish_reason=types.FinishReason.SAFETY)
+    session.events.insert(1, blocked)  # blocked, then the normal final event
+
+    assert Main().build_trace(session, "u1", "req-1", latency_ms=1, error=None).blocked
+    assert not Main().build_trace(fake_session(), "u1", "req-1", latency_ms=1, error=None).blocked
+
+
+def test_blocked_reply_becomes_a_friendly_text_message():
+    """Guardrails step 1c: no reply + blocked trace → a saved text message and `done`,
+    not an error."""
+    now = datetime.now(UTC)
+    saved, touched = [], []
+
+    class Repo:
+        async def list_messages(self, uid, chat_id):
+            return []
+
+        async def add_message(self, uid, chat_id, role, content):
+            saved.append((role, content))
+            return ChatMessage(id=f"m{len(saved)}", role=role, content=content, created_at=now)
+
+        async def touch_chat(self, uid, chat_id, title=None, new_recipe=False):
+            touched.append(title)
+
+    main = Main(repo=Repo())
+
+    async def fake_stream(uid, text, profile, request_id=None, chat_history="", chat_id=None):
+        trace = main.build_trace(None, uid, "r", 1, None)
+        trace.blocked = True
+        yield {"reply": None, "session": None, "trace": trace}
+
+    main.stream_agent = fake_stream
+    chat = Chat(id="c1", title="New session", created_at=now, updated_at=now)
+
+    async def collect():
+        return [e.type async for e in main.handle_message("u1", chat, SendMessageRequest(text="hi"))]
+
+    assert asyncio.run(collect()) == ["message", "message", "done"]
+    assert saved[1] == ("assistant", TextContent(text=BLOCKED_REPLY))
+    assert touched == ["hi"]  # the first message still names the chat
